@@ -11,7 +11,6 @@ export interface OperationConfig {
 
 export interface GameSettings {
   duration: number; // seconds
-  showTimerBar: boolean;
   preset: string; // preset id, or "custom"
   operations: Record<Operation, OperationConfig>;
 }

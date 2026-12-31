@@ -1,0 +1,37 @@
+/*
+ * The original UI's dark blue, replacing the teal in index.css.
+ * To go back to teal, remove data-palette="blue" from <html> in index.html.
+ * The favicon (#2563eb on #030712) and the theme-color there are set by hand;
+ * their teal values are #74e0d6 on #06282f, and #06282f.
+ */
+:root[data-palette="blue"] {
+  --bg: #030712;
+  --ink: #f3f4f6;
+  --muted: #9ca3af;
+  --rule: #263244;
+  --field: #1f2937;
+  --field-hover: #374151;
+  --selected: #111827;
+  --accent: #2563eb;
+  --accent-hover: #3b82f6;
+  --on-accent: #ffffff;
+  --mark: #4a78bf;
+  --line: #60a5fa;
+}
+
+/* The original had no light mode, so this one is new. */
+:root[data-palette="blue"][data-theme="light"] {
+  --bg: #f3f5f9;
+  --ink: #111827;
+  --muted: #4b5563;
+  --rule: #d1d5db;
+  --field: #e3e7ee;
+  --field-hover: #d1d5db;
+  --selected: #ffffff;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --on-accent: #ffffff;
+  --mark: #5f8ad0;
+  --line: #2563eb;
+  --focus: #2563eb;
+}

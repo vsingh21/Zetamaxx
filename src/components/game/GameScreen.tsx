@@ -4,6 +4,7 @@ import type { GameSettings, ProblemAttempt } from "../../types";
 import { generateProblem } from "../../lib/gameLogic";
 import { timeline, toAnswers } from "../../lib/insights";
 import { useGameStore } from "../../hooks/useGameStore";
+import { useGraph } from "../../hooks/useGraph";
 import SplitStrip from "../charts/SplitStrip";
 
 export default function GameScreen() {
@@ -28,7 +29,8 @@ interface DrillProps {
 function Drill({ settings, onRestart }: DrillProps) {
   const navigate = useNavigate();
   const setLastResult = useGameStore((s) => s.setLastResult);
-  const { duration, showTimerBar } = settings;
+  const { duration } = settings;
+  const { shown: graphShown, toggle: toggleGraph } = useGraph();
 
   const [problem, setProblem] = useState(() => generateProblem(settings));
   const [attempts, setAttempts] = useState<ProblemAttempt[]>([]);
@@ -64,17 +66,18 @@ function Drill({ settings, onRestart }: DrillProps) {
     return () => clearInterval(timer);
   }, [duration, navigate, setLastResult, settings]);
 
-  // S restarts, whether or not the answer field has focus
+  // S restarts and G toggles the graph, even while the answer field has focus
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key.toLowerCase() !== "s" || e.metaKey || e.ctrlKey || e.altKey)
-        return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      const action = { s: onRestart, g: toggleGraph }[e.key.toLowerCase()];
+      if (!action) return;
       e.preventDefault();
-      onRestart();
+      action();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onRestart]);
+  }, [onRestart, toggleGraph]);
 
   function handleChange(raw: string) {
     // Digits only, except a leading minus
@@ -146,17 +149,23 @@ function Drill({ settings, onRestart }: DrillProps) {
       </div>
 
       <div className="grid gap-2.5">
-        {showTimerBar && (
-          <SplitStrip
-            answers={timeline(toAnswers(attempts))}
-            duration={duration}
-            height={100}
-            now={elapsed}
-          />
-        )}
+        {/* Keeps its height when hidden, so the problem doesn't move */}
+        <div className="h-[100px]">
+          {graphShown && (
+            <SplitStrip
+              answers={timeline(toAnswers(attempts))}
+              duration={duration}
+              height={100}
+              now={elapsed}
+            />
+          )}
+        </div>
         <div className="flex justify-center gap-[22px]">
           <button type="button" className="btn-link" onClick={onRestart}>
             Restart <kbd>S</kbd>
+          </button>
+          <button type="button" className="btn-link" onClick={toggleGraph}>
+            {graphShown ? "Hide graph" : "Show graph"} <kbd>G</kbd>
           </button>
           <button
             type="button"

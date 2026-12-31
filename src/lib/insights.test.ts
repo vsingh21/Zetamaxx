@@ -99,9 +99,9 @@ describe("buildDrills", () => {
 describe("setupKey", () => {
   const blitz = PRESETS.find((p) => p.id === "speed")!.settings;
 
-  it("ignores the timer bar but not duration or number ranges", () => {
+  it("ignores the preset name but not duration or number ranges", () => {
     const key = setupKey(blitz, 30);
-    expect(setupKey({ ...blitz, showTimerBar: false }, 30)).toBe(key);
+    expect(setupKey({ ...blitz, preset: "custom" }, 30)).toBe(key);
     expect(setupKey(blitz, 60)).not.toBe(key);
     expect(setupKey(DEFAULT_SETTINGS, 30)).not.toBe(key);
   });

@@ -2,7 +2,6 @@ import type { GameSettings, Operation, Problem } from "../types";
 
 export const DEFAULT_SETTINGS: GameSettings = {
   duration: 120,
-  showTimerBar: true,
   preset: "default",
   operations: {
     addition: { enabled: true, min1: 2, max1: 100, min2: 2, max2: 100 },
@@ -33,7 +32,6 @@ export const PRESETS: Preset[] = [
     description: "Addition & subtraction only, numbers up to 20, 1 min",
     settings: {
       duration: 60,
-      showTimerBar: true,
       preset: "easy",
       operations: {
         addition: { enabled: true, min1: 1, max1: 20, min2: 1, max2: 20 },
@@ -55,7 +53,6 @@ export const PRESETS: Preset[] = [
     description: "All operations, large numbers, survive 1 minute",
     settings: {
       duration: 60,
-      showTimerBar: true,
       preset: "hard",
       operations: {
         addition: { enabled: true, min1: 10, max1: 999, min2: 10, max2: 999 },
@@ -77,7 +74,6 @@ export const PRESETS: Preset[] = [
     description: "Multiplication & division, 1–12 tables only, 2 min",
     settings: {
       duration: 120,
-      showTimerBar: true,
       preset: "times_tables",
       operations: {
         addition: { enabled: false, min1: 2, max1: 12, min2: 2, max2: 12 },
@@ -93,7 +89,6 @@ export const PRESETS: Preset[] = [
     description: "All operations, 30 second all-out sprint",
     settings: {
       duration: 30,
-      showTimerBar: true,
       preset: "speed",
       operations: {
         addition: { enabled: true, min1: 2, max1: 50, min2: 2, max2: 50 },
@@ -113,6 +108,12 @@ export const OPERATIONS: Operation[] = [
   "multiplication",
   "division",
 ];
+
+/** Symbols for the operations a drill includes, e.g. "+ − ×" */
+export const operationSymbols = (s: GameSettings) =>
+  OPERATIONS.filter((op) => s.operations[op].enabled)
+    .map((op) => OPERATION_SYMBOLS[op])
+    .join(" ");
 
 export function presetLabel(id: string): string {
   return PRESETS.find((p) => p.id === id)?.label ?? "Custom";

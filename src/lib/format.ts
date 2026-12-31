@@ -22,3 +22,7 @@ export function formatDuration(seconds: number): string {
   const minutes = seconds / 60;
   return `${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
+
+/** "30 s", "90 s", "2 min" */
+export const formatShortDuration = (seconds: number) =>
+  seconds < 60 || seconds % 60 !== 0 ? `${seconds} s` : `${seconds / 60} min`;

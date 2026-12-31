@@ -2,16 +2,15 @@ import { create } from "zustand";
 
 type Theme = "dark" | "light";
 
-const BROWSER_BAR: Record<Theme, string> = {
-  dark: "#06282F",
-  light: "#EAF3F2",
-};
-
 function apply(theme: Theme) {
   document.documentElement.dataset.theme = theme;
+  // Match a phone's browser bar to the page, whichever palette is on
+  const bg = getComputedStyle(document.documentElement).getPropertyValue(
+    "--bg",
+  );
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", BROWSER_BAR[theme]);
+    ?.setAttribute("content", bg.trim());
 }
 
 // index.html has already set the saved theme by the time this runs.
