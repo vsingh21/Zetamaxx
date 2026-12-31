@@ -1,0 +1,6 @@
+# Written by setup.sh from ../.env
+Config/Supabase.xcconfig
+build/
+xcuserdata/
+Zetamaxx.xcodeproj/
+Zetamaxx/Info.plist
