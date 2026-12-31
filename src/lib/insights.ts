@@ -1,360 +1,307 @@
 import type {
-  GameSession,
+  Answer,
+  Bucket,
   DbProblemAttempt,
+  Drill,
+  DrillComparison,
+  DrillSummary,
+  GameSession,
+  GameSettings,
   Operation,
-  InsightsData,
-  OperationStat,
-  TimeOfDayStat,
-  WeakArea,
-  DayOfWeekStat,
-  SlowestProblem,
-  MultHeatmapCell,
-  OperationVolume,
-  ImprovementTrend,
+  OperationComparison,
+  ProblemAttempt,
+  ProblemStat,
+  TimedAnswer,
+  TimesTableCell,
+  TrendPoint,
 } from "../types";
+import { OPERATIONS, OPERATION_SYMBOLS } from "./gameLogic";
 
-const opSymbols: Record<Operation, string> = {
-  addition: "+",
-  subtraction: "−",
-  multiplication: "×",
-  division: "÷",
-};
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+export const round1 = (n: number) => Math.round(n * 10) / 10;
+
+export const mean = (values: number[]) =>
+  values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : 0;
 
 function stdDev(values: number[]): number {
-  if (values.length < 2) return 0;
-  const mean = values.reduce((s, v) => s + v, 0) / values.length;
-  const variance =
-    values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length;
-  return Math.round(Math.sqrt(variance) * 10) / 10;
+  const m = mean(values);
+  return Math.sqrt(mean(values.map((v) => (v - m) ** 2)));
 }
 
-export function computeInsights(
+/** Average of each value and up to four before it. */
+export const rolling5 = (values: number[]) =>
+  values.map((_, i) => mean(values.slice(Math.max(0, i - 4), i + 1)));
+
+export const perMinute = (d: Pick<Drill, "score" | "duration">) =>
+  d.duration > 0 ? (d.score / d.duration) * 60 : 0;
+
+export const problemText = (
+  p: Pick<Answer, "operation" | "operand1" | "operand2">,
+) => `${p.operand1} ${OPERATION_SYMBOLS[p.operation]} ${p.operand2}`;
+
+// ── Loading ──────────────────────────────────────────────────────────────────
+
+/** Joins stored rows into drills, oldest first. */
+export function buildDrills(
   sessions: GameSession[],
   attempts: DbProblemAttempt[],
-): InsightsData {
-  const totalSessions = sessions.length;
-  const totalProblems = attempts.length;
-  const bestScore = sessions.reduce(
-    (best, s) => Math.max(best, s.total_correct),
-    0,
-  );
-
-  const sortedSessions = [...sessions].sort(
-    (a, b) =>
-      new Date(a.started_at).getTime() - new Date(b.started_at).getTime(),
-  );
-
-  // ── Settings fingerprint (enabled ops + duration) ──────────────────────────
-  const settingsKey = (s: GameSession): string => {
-    const allOps: Operation[] = [
-      "addition",
-      "subtraction",
-      "multiplication",
-      "division",
-    ];
-    const enabled = allOps.filter(
-      (op) => s.settings?.operations?.[op]?.enabled ?? false,
-    );
-    return `${enabled.join("+")}@${s.duration_seconds}`;
-  };
-  const ppm = (s: GameSession) =>
-    s.duration_seconds > 0
-      ? (s.total_correct / s.duration_seconds) * 60
-      : s.total_correct;
-
-  // Sessions that share the same settings as the most recent one
-  const latestKey =
-    sortedSessions.length > 0
-      ? settingsKey(sortedSessions[sortedSessions.length - 1])
-      : "";
-  const matchingSessions = sortedSessions.filter(
-    (s) => settingsKey(s) === latestKey,
-  );
-  // Use matching-settings sessions for score comparisons if we have enough,
-  // otherwise fall back to all sessions (still using ppm for normalization).
-  const comparableSessions =
-    matchingSessions.length >= 5 ? matchingSessions : sortedSessions;
-  const sameSettingsOnly = matchingSessions.length >= 5;
-
-  // ── Score trend (last 30 sessions) ─────────────────────────────────────────
-  const trendSessions = sortedSessions.slice(-30);
-  const trendSpanMs =
-    trendSessions.length > 1
-      ? new Date(trendSessions[trendSessions.length - 1].started_at).getTime() -
-        new Date(trendSessions[0].started_at).getTime()
-      : 0;
-  const trendSameDay = trendSpanMs < 24 * 60 * 60 * 1000;
-  const scoreTrend = trendSessions.map((s) => ({
-    date: trendSameDay
-      ? new Date(s.started_at).toLocaleTimeString("en-US", {
-          hour: "numeric",
-          minute: "2-digit",
-        })
-      : new Date(s.started_at).toLocaleDateString("en-US", {
-          month: "short",
-          day: "numeric",
-        }),
-    score: s.total_correct,
-    sessionId: s.id,
-    timestamp: new Date(s.started_at).getTime(),
-  }));
-
-  // ── Improvement trend (last 5 vs previous 5, same settings, ppm) ────────────
-  const avgPpm = (arr: GameSession[]) =>
-    arr.reduce((s, x) => s + ppm(x), 0) / arr.length;
-  let improvementTrend: ImprovementTrend = {
-    recent5Avg: 0,
-    prev5Avg: 0,
-    changePct: null,
-    sameSettingsOnly,
-  };
-  if (comparableSessions.length >= 5) {
-    const recent5 = comparableSessions.slice(-5);
-    const prev5 = comparableSessions.slice(-10, -5);
-    const recent5Avg = Math.round(avgPpm(recent5) * 10) / 10;
-    const prev5Avg =
-      prev5.length > 0 ? Math.round(avgPpm(prev5) * 10) / 10 : null;
-    const changePct =
-      prev5Avg != null && prev5Avg > 0
-        ? Math.round(((recent5Avg - prev5Avg) / prev5Avg) * 1000) / 10
-        : null;
-    improvementTrend = {
-      recent5Avg,
-      prev5Avg: prev5Avg ?? 0,
-      changePct,
-      sameSettingsOnly,
-    };
+): Drill[] {
+  const bySession = new Map<string, DbProblemAttempt[]>();
+  for (const a of attempts) {
+    const list = bySession.get(a.session_id);
+    if (list) list.push(a);
+    else bySession.set(a.session_id, [a]);
   }
-
-  // ── Consistency (std dev of last 10 ppm values, same settings) ───────────────
-  const last10Ppm = comparableSessions.slice(-10).map((s) => ppm(s));
-  const consistencyScore =
-    last10Ppm.length >= 3
-      ? stdDev(last10Ppm.map((v) => Math.round(v * 10) / 10))
-      : null;
-
-  // ── Per-operation stats ────────────────────────────────────────────────────
-  const ops: Operation[] = [
-    "addition",
-    "subtraction",
-    "multiplication",
-    "division",
-  ];
-  const operationStats: OperationStat[] = ops.map((op) => {
-    const opAttempts = attempts.filter((a) => a.operation === op);
-    const avgTimeSec =
-      opAttempts.length > 0
-        ? opAttempts.reduce((sum, a) => sum + a.time_taken_ms, 0) /
-          opAttempts.length /
-          1000
-        : 0;
-    return {
-      operation: op,
-      totalAttempts: opAttempts.length,
-      avgTimeSec: Math.round(avgTimeSec * 10) / 10,
-    };
-  });
-
-  // ── Operation volume ───────────────────────────────────────────────────────
-  const totalAttempts = attempts.length;
-  const operationVolume: OperationVolume[] = ops
-    .map((op) => {
-      const count = attempts.filter((a) => a.operation === op).length;
+  return sessions
+    .map((s) => {
+      const rows = bySession.get(s.id) ?? [];
       return {
-        operation: op,
-        count,
-        pct: totalAttempts > 0 ? Math.round((count / totalAttempts) * 100) : 0,
+        id: s.id,
+        at: new Date(s.started_at),
+        preset: s.settings?.preset ?? "custom",
+        settings: s.settings,
+        duration: s.duration_seconds,
+        score: s.total_correct,
+        ordered:
+          rows.length < 2 ||
+          rows[0].created_at !== rows[rows.length - 1].created_at,
+        answers: rows.map((a) => ({
+          operation: a.operation,
+          operand1: a.operand1,
+          operand2: a.operand2,
+          answer: a.correct_answer,
+          sec: a.time_taken_ms / 1000,
+        })),
       };
     })
-    .filter((v) => v.count > 0);
+    .sort((a, b) => a.at.getTime() - b.at.getTime());
+}
 
-  // ── Time of day (avg raw score) ──────────────────────────────────────────
-  const hourBuckets = new Array(24)
-    .fill(null)
-    .map(() => ({ totalScore: 0, count: 0 }));
-  for (const s of sessions) {
-    const hour = new Date(s.started_at).getHours();
-    hourBuckets[hour].totalScore += s.total_correct;
-    hourBuckets[hour].count += 1;
-  }
-  const timeOfDay: TimeOfDayStat[] = hourBuckets.map((b, hour) => ({
-    hour,
-    avgScore: b.count > 0 ? Math.round((b.totalScore / b.count) * 10) / 10 : 0,
-    sessionCount: b.count,
+/** Answers from a drill that has just been played. */
+export const toAnswers = (attempts: ProblemAttempt[]): Answer[] =>
+  attempts.map((a) => ({
+    operation: a.operation,
+    operand1: a.operand1,
+    operand2: a.operand2,
+    answer: a.correctAnswer,
+    sec: a.timeTakenMs / 1000,
   }));
 
-  // ── Day of week (avg raw score) ─────────────────────────────────────────────
-  const dayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const dayBuckets = new Array(7)
-    .fill(null)
-    .map(() => ({ totalScore: 0, count: 0 }));
-  for (const s of sessions) {
-    const day = new Date(s.started_at).getDay();
-    dayBuckets[day].totalScore += s.total_correct;
-    dayBuckets[day].count += 1;
-  }
-  const dayOfWeek: DayOfWeekStat[] = dayBuckets.map((b, day) => ({
-    day,
-    label: dayLabels[day],
-    avgScore: b.count > 0 ? Math.round((b.totalScore / b.count) * 10) / 10 : 0,
-    sessionCount: b.count,
-  }));
-
-  // ── Per-problem map (shared by weak areas, slowest, heatmap) ───────────────
-  const problemMap = new Map<
-    string,
-    {
-      op: Operation;
-      a: number;
-      b: number;
-      attempts: number;
-      totalTimeMs: number;
-    }
-  >();
-  for (const a of attempts) {
-    const key = `${a.operation}:${a.operand1}:${a.operand2}`;
-    const existing = problemMap.get(key);
-    if (existing) {
-      existing.attempts++;
-      existing.totalTimeMs += a.time_taken_ms;
-    } else {
-      problemMap.set(key, {
-        op: a.operation,
-        a: a.operand1,
-        b: a.operand2,
-        attempts: 1,
-        totalTimeMs: a.time_taken_ms,
-      });
-    }
-  }
-
-  // ── Weak areas (slow recurring problems, seen ≥3 times, above mean time) ──
-  const recurringProblems = Array.from(problemMap.values())
-    .filter((p) => p.attempts >= 3)
-    .map((p) => ({
-      op: p.op,
-      a: p.a,
-      b: p.b,
-      attempts: p.attempts,
-      avgTimeSec: Math.round((p.totalTimeMs / p.attempts / 1000) * 10) / 10,
-    }));
-  const recurringMeanSec =
-    recurringProblems.length > 0
-      ? recurringProblems.reduce((s, p) => s + p.avgTimeSec, 0) /
-        recurringProblems.length
-      : 0;
-  const weakAreas: WeakArea[] = recurringProblems
-    .filter((p) => p.avgTimeSec > recurringMeanSec)
-    .map((p) => ({
-      operation: p.op,
-      operand1: p.a,
-      operand2: p.b,
-      displayStr: `${p.a} ${opSymbols[p.op]} ${p.b}`,
-      attempts: p.attempts,
-      avgTimeSec: p.avgTimeSec,
-    }))
-    .sort((a, b) => b.avgTimeSec - a.avgTimeSec)
-    .slice(0, 15);
-
-  // ── Slowest problems (by avg response time, ≥2 attempts) ──────────────────
-  const slowestProblems: SlowestProblem[] = Array.from(problemMap.values())
-    .filter((p) => p.attempts >= 2)
-    .map((p) => ({
-      operation: p.op,
-      operand1: p.a,
-      operand2: p.b,
-      displayStr: `${p.a} ${opSymbols[p.op]} ${p.b}`,
-      avgTimeSec: Math.round((p.totalTimeMs / p.attempts / 1000) * 10) / 10,
-      attempts: p.attempts,
-    }))
-    .sort((a, b) => b.avgTimeSec - a.avgTimeSec)
-    .slice(0, 10);
-
-  // ── Multiplication table heatmap (2–12 × 2–12) ────────────────────────────
-  const multHeatmap: MultHeatmapCell[] = [];
-  for (let a = 2; a <= 12; a++) {
-    for (let b = 2; b <= 12; b++) {
-      // Check both orderings (commutative)
-      const keyAB = `multiplication:${a}:${b}`;
-      const keyBA = `multiplication:${b}:${a}`;
-      const entryAB = problemMap.get(keyAB);
-      const entryBA = b !== a ? problemMap.get(keyBA) : undefined;
-      const combined = [entryAB, entryBA].filter(Boolean);
-      if (combined.length === 0) {
-        multHeatmap.push({ a, b, avgTimeSec: null, attempts: 0 });
-      } else {
-        const totalMs = combined.reduce((s, e) => s + e!.totalTimeMs, 0);
-        const totalAtt = combined.reduce((s, e) => s + e!.attempts, 0);
-        multHeatmap.push({
-          a,
-          b,
-          avgTimeSec: Math.round((totalMs / totalAtt / 1000) * 10) / 10,
-          attempts: totalAtt,
-        });
-      }
-    }
-  }
-
-  // ── Operation time trend (avg response time per op per session, last 30) ───
-  const operationTimeTrend = sortedSessions.slice(-30).map((s) => {
-    const sa = attempts.filter((a) => a.session_id === s.id);
-    const date = new Date(s.started_at).toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-    });
-    const getAvg = (op: Operation): number | null => {
-      const oa = sa.filter((a) => a.operation === op);
-      if (oa.length === 0) return null;
-      return (
-        Math.round(
-          (oa.reduce((sum, a) => sum + a.time_taken_ms, 0) / oa.length / 1000) *
-            10,
-        ) / 10
-      );
-    };
-    return {
-      date,
-      sessionId: s.id,
-      addition: getAvg("addition"),
-      subtraction: getAvg("subtraction"),
-      multiplication: getAvg("multiplication"),
-      division: getAvg("division"),
-    };
+/** Equal for drills with the same length, operations and number ranges. */
+export function setupKey(
+  settings: GameSettings | undefined,
+  duration: number,
+): string {
+  const ops = OPERATIONS.flatMap((op) => {
+    const c = settings?.operations?.[op];
+    return c?.enabled ? [`${op}:${c.min1}-${c.max1},${c.min2}-${c.max2}`] : [];
   });
+  return `${duration}|${ops.join("|")}`;
+}
 
-  // ── Streak ─────────────────────────────────────────────────────────────────
-  const playedDays = new Set(
-    sessions.map((s) => new Date(s.started_at).toISOString().split("T")[0]),
-  );
-  let currentStreak = 0;
-  const today = new Date();
-  for (let i = 0; i < 365; i++) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
-    const key = d.toISOString().split("T")[0];
-    if (playedDays.has(key)) {
-      currentStreak++;
-    } else if (i > 0) {
-      break;
-    }
-  }
+// ── One drill ────────────────────────────────────────────────────────────────
+
+export function timeline(answers: Answer[]): TimedAnswer[] {
+  let start = 0;
+  return answers.map((a, index) => {
+    const timed = { ...a, index, start };
+    start += a.sec;
+    return timed;
+  });
+}
+
+/** How a score sits against earlier drills with the same setup. */
+export function compareScore(previous: Drill[]): DrillComparison | null {
+  if (previous.length === 0) return null;
+  const recent = previous.slice(-10);
+  return {
+    previousCount: recent.length,
+    usualScore: round1(mean(recent.map((d) => d.score))),
+    best: Math.max(...previous.map((d) => d.score)),
+  };
+}
+
+const secondsFor = (answers: Answer[], op: Operation) =>
+  answers.filter((a) => a.operation === op).map((a) => a.sec);
+
+export function compareOperations(
+  answers: Answer[],
+  previous: Drill[],
+): OperationComparison[] {
+  const usual = previous.slice(-10).flatMap((d) => d.answers);
+  return OPERATIONS.flatMap((operation) => {
+    const now = secondsFor(answers, operation);
+    if (now.length === 0) return [];
+    const before = secondsFor(usual, operation);
+    return [
+      {
+        operation,
+        count: now.length,
+        avgSec: round1(mean(now)),
+        usualSec: before.length ? round1(mean(before)) : null,
+      },
+    ];
+  });
+}
+
+// ── Many drills ──────────────────────────────────────────────────────────────
+
+/** The last `limit` drills, with a rolling average over the full history. */
+export function trend(
+  drills: Drill[],
+  value: (d: Drill) => number,
+  limit: number,
+): TrendPoint[] {
+  const values = drills.map(value);
+  const averages = rolling5(values);
+  return drills
+    .map((d, i) => ({
+      at: d.at,
+      value: values[i],
+      average: i >= 4 ? round1(averages[i]) : null,
+      preset: d.preset,
+    }))
+    .slice(-limit);
+}
+
+/** Correct answers, or a per-minute rate when drill lengths are mixed. */
+export function scoreOf(summary: Pick<DrillSummary, "perMinute">) {
+  return (d: Drill) => (summary.perMinute ? round1(perMinute(d)) : d.score);
+}
+
+function hourLabel(hour: number): string {
+  if (hour === 0) return "12am";
+  if (hour === 12) return "12pm";
+  return hour < 12 ? `${hour}am` : `${hour - 12}pm`;
+}
+
+export function summarize(
+  allDrills: Drill[],
+  preset: string | "all",
+): DrillSummary | null {
+  const drills =
+    preset === "all" ? allDrills : allDrills.filter((d) => d.preset === preset);
+  if (drills.length === 0) return null;
+
+  // Raw scores can't be compared across drills of different lengths.
+  const mixed =
+    preset === "all" || new Set(drills.map((d) => d.duration)).size > 1;
+  const value = scoreOf({ perMinute: mixed });
+  const values = drills.map(value);
+  const recent = values.slice(-5);
+  const previous = values.slice(-10, -5);
+  const recentAvg = mean(recent);
+  const previousAvg = previous.length === 5 ? mean(previous) : null;
+
+  const answers = drills.flatMap((d) => d.answers);
+  const last30 = drills.slice(-30);
+
+  const bucket = (label: string, inBucket: (d: Drill) => boolean): Bucket => {
+    const matching = drills.filter(inBucket);
+    return {
+      label,
+      count: matching.length,
+      value: matching.length ? round1(mean(matching.map(value))) : null,
+    };
+  };
 
   return {
-    scoreTrend,
-    operationTimeTrend,
-    operationStats,
-    timeOfDay,
-    dayOfWeek,
-    weakAreas,
-    slowestProblems,
-    multHeatmap,
-    operationVolume,
-    improvementTrend,
-    totalSessions,
-    totalProblems,
-    overallAccuracy: 0,
-    bestScore,
-    currentStreak,
-    consistencyScore,
+    drills,
+    perMinute: mixed,
+    problems: answers.length,
+    best: Math.max(...values),
+    recentCount: recent.length,
+    recentAvg: round1(recentAvg),
+    previousAvg: previousAvg === null ? null : round1(previousAvg),
+    changePct: previousAvg
+      ? round1(((recentAvg - previousAvg) / previousAvg) * 100)
+      : null,
+    spread:
+      drills.length >= 3
+        ? round1(stdDev(drills.slice(-10).map(perMinute)))
+        : null,
+    operations: OPERATIONS.flatMap((operation) => {
+      const secs = secondsFor(answers, operation);
+      if (secs.length === 0) return [];
+      return [
+        {
+          operation,
+          count: secs.length,
+          pct: Math.round((secs.length / answers.length) * 100),
+          avgSec: round1(mean(secs)),
+          trend: last30.flatMap((d) => {
+            const s = secondsFor(d.answers, operation);
+            return s.length ? [{ at: d.at, sec: mean(s) }] : [];
+          }),
+        },
+      ];
+    }),
+    byDay: DAYS.map((label, i) => bucket(label, (d) => d.at.getDay() === i)),
+    byHour: Array.from({ length: 24 }, (_, h) =>
+      bucket(hourLabel(h), (d) => d.at.getHours() === h),
+    ),
   };
+}
+
+function problemTotals(drills: Drill[]) {
+  const totals = new Map<string, { count: number; sec: number }>();
+  for (const a of drills.flatMap((d) => d.answers)) {
+    const key = problemText(a);
+    const t = totals.get(key) ?? { count: 0, sec: 0 };
+    t.count++;
+    t.sec += a.sec;
+    totals.set(key, t);
+  }
+  return totals;
+}
+
+/** Problems seen repeatedly that take longer than the average repeat. */
+export function slowestRepeats(
+  drills: Drill[],
+  minCount: number,
+): ProblemStat[] {
+  const repeats = [...problemTotals(drills)]
+    .filter(([, t]) => t.count >= minCount)
+    .map(([text, t]) => ({
+      text,
+      avgSec: round1(t.sec / t.count),
+      count: t.count,
+    }));
+  const average = mean(repeats.map((p) => p.avgSec));
+  return repeats
+    .filter((p) => p.avgSec > average)
+    .sort((a, b) => b.avgSec - a.avgSec || b.count - a.count)
+    .slice(0, 15);
+}
+
+/** Half of the 2–12 table: 7 × 8 and 8 × 7 count as the same fact. */
+export function timesTable(drills: Drill[]): TimesTableCell[] {
+  const totals = problemTotals(drills);
+  const cells: TimesTableCell[] = [];
+  for (let a = 2; a <= 12; a++) {
+    for (let b = 2; b <= a; b++) {
+      const keys = new Set([`${a} × ${b}`, `${b} × ${a}`]);
+      const found = [...keys].flatMap((k) => totals.get(k) ?? []);
+      const count = found.reduce((n, t) => n + t.count, 0);
+      const sec = found.reduce((n, t) => n + t.sec, 0);
+      cells.push({ a, b, count, avgSec: count ? round1(sec / count) : null });
+    }
+  }
+  return cells;
+}
+
+/** Days in a row with a drill. Not having played yet today doesn't break it. */
+export function currentStreak(drills: Drill[], now: Date): number {
+  const days = new Set(drills.map((d) => d.at.toDateString()));
+  const day = new Date(now);
+  if (!days.has(day.toDateString())) day.setDate(day.getDate() - 1);
+  let streak = 0;
+  while (days.has(day.toDateString())) {
+    streak++;
+    day.setDate(day.getDate() - 1);
+  }
+  return streak;
 }

@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   generateProblem,
   operationLabel,
-  operationColor,
+  PRESETS,
+  resolvePreset,
   DEFAULT_SETTINGS,
 } from "./gameLogic";
 import type { GameSettings } from "../types";
@@ -187,18 +188,14 @@ describe("operationLabel", () => {
   });
 });
 
-// ── operationColor ───────────────────────────────────────────────────────────
-
-describe("operationColor", () => {
-  it("returns a hex colour string for each operation", () => {
-    const ops = [
-      "addition",
-      "subtraction",
-      "multiplication",
-      "division",
-    ] as const;
-    for (const op of ops) {
-      expect(operationColor(op)).toMatch(/^#[0-9a-f]{6}$/i);
+describe("resolvePreset", () => {
+  it("recognises every preset, whatever its timer bar setting", () => {
+    for (const p of PRESETS) {
+      expect(resolvePreset({ ...p.settings, showTimerBar: false })).toBe(p.id);
     }
+  });
+
+  it("calls anything else custom", () => {
+    expect(resolvePreset({ ...DEFAULT_SETTINGS, duration: 90 })).toBe("custom");
   });
 });

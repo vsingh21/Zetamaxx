@@ -1,51 +1,35 @@
-import { Link, useLocation } from "react-router-dom";
+import { Link, NavLink } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
+import Logo from "./Logo";
+import ThemeToggle from "./ThemeToggle";
 
 export default function Navbar() {
   const { profile, signOut } = useAuth();
-  const location = useLocation();
-
-  const navLinks = [
-    { to: "/home", label: "Play" },
-    { to: "/insights", label: "Insights" },
-  ];
 
   return (
-    <nav className="border-b border-gray-800 bg-gray-950/80 backdrop-blur-sm sticky top-0 z-50">
-      <div className="px-10 h-14 flex items-center justify-between">
-        <Link
-          to="/home"
-          className="font-mono font-bold text-lg text-blue-400 tracking-tight"
-        >
-          Zetamaxx
-        </Link>
-        <div className="flex items-center gap-1">
-          {navLinks.map((link) => (
-            <Link
-              key={link.to}
-              to={link.to}
-              className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                location.pathname.startsWith(link.to)
-                  ? "bg-gray-800 text-white"
-                  : "text-gray-400 hover:text-white hover:bg-gray-800/60"
-              }`}
-            >
-              {link.label}
-            </Link>
-          ))}
-          <div className="ml-3 pl-3 border-l border-gray-800 flex items-center gap-2">
-            <span className="text-xs text-gray-500 font-mono">
-              {profile?.username}
-            </span>
-            <button
-              onClick={signOut}
-              className="text-xs text-gray-400 hover:text-white transition-colors"
-            >
-              Sign out
-            </button>
-          </div>
-        </div>
+    <header className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-x-3 gap-y-1 px-5 py-4 min-[901px]:px-10">
+      <Link
+        to="/home"
+        className="mr-auto flex items-center gap-3 font-display text-2xl font-semibold sm:mr-4"
+      >
+        <Logo />
+        Zetamaxx
+      </Link>
+      <nav className="flex gap-1">
+        <NavLink to="/home" className="nav-link">
+          Play
+        </NavLink>
+        <NavLink to="/insights" className="nav-link">
+          Insights
+        </NavLink>
+      </nav>
+      <div className="flex w-full items-center justify-between gap-[18px] text-sm sm:ml-auto sm:w-auto">
+        <ThemeToggle />
+        <span className="text-muted">{profile?.username}</span>
+        <button type="button" className="btn-link" onClick={signOut}>
+          Sign out
+        </button>
       </div>
-    </nav>
+    </header>
   );
 }

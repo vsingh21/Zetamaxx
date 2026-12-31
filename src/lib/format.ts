@@ -1,0 +1,24 @@
+export const formatDay = (d: Date) =>
+  d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+export const formatTime = (d: Date) =>
+  d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+
+/** "today at 6:38 PM", "yesterday at …" or "on Dec 28 at …" */
+export function formatWhen(d: Date, now: Date): string {
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const day =
+    d.toDateString() === now.toDateString()
+      ? "today"
+      : d.toDateString() === yesterday.toDateString()
+        ? "yesterday"
+        : `on ${formatDay(d)}`;
+  return `${day} at ${formatTime(d)}`;
+}
+
+export function formatDuration(seconds: number): string {
+  if (seconds < 60 || seconds % 60 !== 0) return `${seconds} seconds`;
+  const minutes = seconds / 60;
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+}

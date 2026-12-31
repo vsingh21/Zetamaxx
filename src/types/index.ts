@@ -1,8 +1,5 @@
 export type Operation =
-  | "addition"
-  | "subtraction"
-  | "multiplication"
-  | "division";
+  "addition" | "subtraction" | "multiplication" | "division";
 
 export interface OperationConfig {
   enabled: boolean;
@@ -73,94 +70,97 @@ export interface DbProblemAttempt {
   user_answer: number | null;
   is_correct: boolean;
   time_taken_ms: number;
-  created_at?: string;
+  created_at?: string; // when it was answered, so a drill can be replayed in order
 }
 
 // Insights
-export interface OperationStat {
-  operation: Operation;
-  totalAttempts: number;
-  avgTimeSec: number;
-}
 
-export interface TimeOfDayStat {
-  hour: number;
-  avgScore: number;
-  sessionCount: number;
-}
-
-export interface WeakArea {
+/** One solved problem within a drill. */
+export interface Answer {
   operation: Operation;
   operand1: number;
   operand2: number;
-  displayStr: string;
-  attempts: number;
-  avgTimeSec: number;
+  answer: number;
+  sec: number;
 }
 
-export interface DayOfWeekStat {
-  day: number; // 0 = Sun, 6 = Sat
+/** An answer placed on its drill's timeline. */
+export interface TimedAnswer extends Answer {
+  index: number;
+  start: number; // seconds since the drill began
+}
+
+export interface Drill {
+  id: string;
+  at: Date;
+  preset: string;
+  settings: GameSettings;
+  duration: number; // seconds
+  score: number;
+  answers: Answer[];
+  /** False for older drills, which were saved without their answer order. */
+  ordered: boolean;
+}
+
+export interface TrendPoint {
+  at: Date;
+  value: number;
+  average: number | null; // rolling 5-drill average, null for the first 4
+  preset: string;
+}
+
+export interface Bucket {
   label: string;
-  avgScore: number;
-  sessionCount: number;
+  value: number | null; // average, null = no drills
+  count: number;
 }
 
-export interface SlowestProblem {
-  operation: Operation;
-  operand1: number;
-  operand2: number;
-  displayStr: string;
-  avgTimeSec: number;
-  attempts: number;
-}
-
-export interface MultHeatmapCell {
-  a: number;
-  b: number;
-  avgTimeSec: number | null; // null = no data
-  attempts: number;
-}
-
-export interface OperationVolume {
+export interface OperationSummary {
   operation: Operation;
   count: number;
   pct: number;
+  avgSec: number;
+  trend: { at: Date; sec: number }[];
 }
 
-export interface ImprovementTrend {
-  recent5Avg: number; // ppm units
-  prev5Avg: number; // ppm units
-  changePct: number | null; // null if not enough data
-  sameSettingsOnly: boolean; // true = only compared sessions with identical settings
+export interface DrillSummary {
+  drills: Drill[];
+  /** True when scores are per minute because drill lengths differ. */
+  perMinute: boolean;
+  problems: number;
+  best: number;
+  recentCount: number; // drills in the recent average, up to 5
+  recentAvg: number;
+  previousAvg: number | null; // the five drills before those
+  changePct: number | null;
+  spread: number | null; // std dev of the last 10, per minute
+  operations: OperationSummary[];
+  byDay: Bucket[];
+  byHour: Bucket[];
 }
 
-export interface InsightsData {
-  scoreTrend: {
-    date: string;
-    score: number;
-    sessionId: string;
-    timestamp: number;
-  }[];
-  operationTimeTrend: {
-    date: string;
-    sessionId: string;
-    addition: number | null;
-    subtraction: number | null;
-    multiplication: number | null;
-    division: number | null;
-  }[];
-  operationStats: OperationStat[];
-  timeOfDay: TimeOfDayStat[];
-  dayOfWeek: DayOfWeekStat[];
-  weakAreas: WeakArea[];
-  slowestProblems: SlowestProblem[];
-  multHeatmap: MultHeatmapCell[];
-  operationVolume: OperationVolume[];
-  improvementTrend: ImprovementTrend;
-  totalSessions: number;
-  totalProblems: number;
-  overallAccuracy: number;
-  bestScore: number;
-  currentStreak: number;
-  consistencyScore: number | null; // std dev of last 10 scores, null if < 3
+export interface ProblemStat {
+  text: string;
+  avgSec: number;
+  count: number;
+}
+
+export interface TimesTableCell {
+  a: number;
+  b: number;
+  avgSec: number | null; // null = no data
+  count: number;
+}
+
+export interface OperationComparison {
+  operation: Operation;
+  count: number;
+  avgSec: number;
+  usualSec: number | null;
+}
+
+export interface DrillComparison {
+  previousCount: number; // drills behind the usual score, up to 10
+  usualScore: number;
+  best: number;
 }

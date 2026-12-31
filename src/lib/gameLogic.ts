@@ -105,20 +105,44 @@ export const PRESETS: Preset[] = [
   },
 ];
 
-export const DURATION_OPTIONS = [
-  { label: "30 seconds", value: 30 },
-  { label: "60 seconds", value: 60 },
-  { label: "90 seconds", value: 90 },
-  { label: "120 seconds", value: 120 },
-  { label: "180 seconds", value: 180 },
-  { label: "300 seconds", value: 300 },
+export const DURATIONS = [30, 60, 90, 120, 180, 300]; // seconds
+
+export const OPERATIONS: Operation[] = [
+  "addition",
+  "subtraction",
+  "multiplication",
+  "division",
 ];
+
+export function presetLabel(id: string): string {
+  return PRESETS.find((p) => p.id === id)?.label ?? "Custom";
+}
+
+/** The preset these settings match exactly, or "custom". */
+export function resolvePreset(s: GameSettings): string {
+  const match = PRESETS.find(
+    (p) =>
+      p.settings.duration === s.duration &&
+      OPERATIONS.every((op) => {
+        const a = p.settings.operations[op];
+        const b = s.operations[op];
+        return (
+          a.enabled === b.enabled &&
+          a.min1 === b.min1 &&
+          a.max1 === b.max1 &&
+          a.min2 === b.min2 &&
+          a.max2 === b.max2
+        );
+      }),
+  );
+  return match?.id ?? "custom";
+}
 
 function randInt(min: number, max: number): number {
   return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
-const OPERATION_SYMBOLS: Record<Operation, string> = {
+export const OPERATION_SYMBOLS: Record<Operation, string> = {
   addition: "+",
   subtraction: "−",
   multiplication: "×",
@@ -200,14 +224,4 @@ export function operationLabel(op: Operation): string {
     division: "Division",
   };
   return labels[op];
-}
-
-export function operationColor(op: Operation): string {
-  const colors: Record<Operation, string> = {
-    addition: "#3b82f6",
-    subtraction: "#8b5cf6",
-    multiplication: "#10b981",
-    division: "#f59e0b",
-  };
-  return colors[op];
 }

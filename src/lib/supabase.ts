@@ -1,5 +1,5 @@
 import { createClient, FunctionsHttpError } from "@supabase/supabase-js";
-import type { GameResult, DbProblemAttempt } from "../types";
+import type { DbProblemAttempt, GameResult, GameSession } from "../types";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
 const supabaseKey = import.meta.env
@@ -92,6 +92,14 @@ export async function signOut() {
 
 // ─── Game persistence ─────────────────────────────────────────────────────────
 
+function answerTimes(result: GameResult): string[] {
+  let ms = new Date(result.startedAt).getTime();
+  return result.attempts.map((a) => {
+    ms += a.timeTakenMs;
+    return new Date(ms).toISOString();
+  });
+}
+
 export async function saveGameResult(result: GameResult, userId: string) {
   // 1. Insert session
   const { data: session, error: sessionError } = await supabase
@@ -112,8 +120,12 @@ export async function saveGameResult(result: GameResult, userId: string) {
     return { error: sessionError };
   }
 
-  // 2. Bulk insert problem attempts
-  const attempts: DbProblemAttempt[] = result.attempts.map((a) => ({
+  // 2. Bulk insert problem attempts, each stamped with when it was answered.
+  // Left to the database, every row in the insert would share one timestamp
+  // and the order of the drill would be lost.
+  const answeredAt = answerTimes(result);
+  const attempts: DbProblemAttempt[] = result.attempts.map((a, i) => ({
+    created_at: answeredAt[i],
     session_id: session.id,
     user_id: userId,
     operation: a.operation,
@@ -140,19 +152,53 @@ export async function saveGameResult(result: GameResult, userId: string) {
 
 // ─── Insights queries ─────────────────────────────────────────────────────────
 
-export async function fetchAllSessions(userId: string) {
-  const { data, error } = await supabase
-    .from("game_sessions")
-    .select("*")
-    .eq("user_id", userId)
-    .order("started_at", { ascending: true });
-  return { data, error };
+const PAGE_SIZE = 1000;
+
+// Supabase returns at most 1,000 rows per request, without saying it left any
+// out, so longer histories have to be read a page at a time.
+async function fetchPages<T>(
+  page: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{ data: T[] | null; error: Error | null }>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (;;) {
+    const { data, error } = await page(
+      rows.length,
+      rows.length + PAGE_SIZE - 1,
+    );
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if (!data || data.length < PAGE_SIZE) return rows;
+  }
 }
 
-export async function fetchAllAttempts(userId: string) {
-  const { data, error } = await supabase
-    .from("problem_attempts")
-    .select("*")
-    .eq("user_id", userId);
-  return { data, error };
+/** Every drill, oldest first. */
+export function fetchSessions(userId: string): Promise<GameSession[]> {
+  return fetchPages<GameSession>((from, to) =>
+    supabase
+      .from("game_sessions")
+      .select("*")
+      .eq("user_id", userId)
+      .order("started_at")
+      .order("id")
+      .range(from, to),
+  );
+}
+
+/** Answers in the order they were given, for some drills or for all of them. */
+export async function fetchAttempts(
+  userId: string,
+  sessionIds?: string[],
+): Promise<DbProblemAttempt[]> {
+  if (sessionIds?.length === 0) return [];
+  return fetchPages<DbProblemAttempt>((from, to) => {
+    let query = supabase
+      .from("problem_attempts")
+      .select("*")
+      .eq("user_id", userId);
+    if (sessionIds) query = query.in("session_id", sessionIds);
+    return query.order("created_at").order("id").range(from, to);
+  });
 }

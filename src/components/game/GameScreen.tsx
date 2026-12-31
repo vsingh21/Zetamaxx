@@ -1,253 +1,191 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { ProblemAttempt, Problem } from "../../types";
+import type { GameSettings, ProblemAttempt } from "../../types";
 import { generateProblem } from "../../lib/gameLogic";
+import { timeline, toAnswers } from "../../lib/insights";
 import { useGameStore } from "../../hooks/useGameStore";
+import SplitStrip from "../charts/SplitStrip";
 
 export default function GameScreen() {
-  const navigate = useNavigate();
-  const { settings, setLastResult } = useGameStore();
-
-  const [timeLeft, setTimeLeft] = useState(settings.duration);
-  const [score, setScore] = useState(0);
-  const [problem, setProblem] = useState<Problem>(() =>
-    generateProblem(settings),
+  const settings = useGameStore((s) => s.settings);
+  const [run, setRun] = useState(0);
+  // A new key throws the whole drill away, so a restart can't leave anything
+  // behind from the last one.
+  return (
+    <Drill
+      key={run}
+      settings={settings}
+      onRestart={() => setRun((r) => r + 1)}
+    />
   );
-  const [inputValue, setInputValue] = useState("");
-  const [flashGreen, setFlashGreen] = useState(false);
+}
 
-  // Use refs for mutable game data — avoids stale closures in timer callbacks
-  const attemptsRef = useRef<ProblemAttempt[]>([]);
-  const scoreRef = useRef(0);
-  const problemStartTime = useRef<number>(Date.now());
-  const gameStartedAt = useRef<string>(new Date().toISOString());
+interface DrillProps {
+  settings: GameSettings;
+  onRestart: () => void;
+}
+
+function Drill({ settings, onRestart }: DrillProps) {
+  const navigate = useNavigate();
+  const setLastResult = useGameStore((s) => s.setLastResult);
+  const { duration, showTimerBar } = settings;
+
+  const [problem, setProblem] = useState(() => generateProblem(settings));
+  const [attempts, setAttempts] = useState<ProblemAttempt[]>([]);
+  const [input, setInput] = useState("");
+  const [elapsed, setElapsed] = useState(0); // seconds
+
   const inputRef = useRef<HTMLInputElement>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const gameOver = useRef(false);
-  const barRef = useRef<HTMLDivElement>(null);
-  const rafRef = useRef<number | null>(null);
+  const startedAt = useRef(0);
+  const problemShownAt = useRef(0);
+  const attemptsRef = useRef<ProblemAttempt[]>([]); // current, for the timer
 
-  function startSmoothBar(durationSec: number) {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    const startMs = Date.now();
-    function tick() {
-      const pct = Math.max(
-        0,
-        1 - (Date.now() - startMs) / (durationSec * 1000),
-      );
-      if (barRef.current) barRef.current.style.width = `${pct * 100}%`;
-      if (pct > 0 && !gameOver.current)
-        rafRef.current = requestAnimationFrame(tick);
-    }
-    rafRef.current = requestAnimationFrame(tick);
-  }
-
-  function restartGame() {
-    startSmoothBar(settings.duration);
-    if (timerRef.current) clearInterval(timerRef.current);
-    attemptsRef.current = [];
-    scoreRef.current = 0;
-    problemStartTime.current = Date.now();
-    gameStartedAt.current = new Date().toISOString();
-    gameOver.current = false;
-    setTimeLeft(settings.duration);
-    setScore(0);
-    setProblem(generateProblem(settings));
-    setInputValue("");
-    setFlashGreen(false);
-    timerRef.current = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(timerRef.current!);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+  // The clock reads real time on every tick, so a throttled background tab or
+  // a slow frame can't stretch the drill.
+  useEffect(() => {
+    startedAt.current = Date.now();
+    problemShownAt.current = startedAt.current;
     inputRef.current?.focus();
-  }
 
-  // Focus input on mount
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
-
-  // Smooth bar via rAF
-  useEffect(() => {
-    startSmoothBar(settings.duration);
-    return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Window-level listener for restart (handles case when input isn't focused)
-  useEffect(() => {
-    function onWindowKeyDown(e: KeyboardEvent) {
-      if (e.key === "s" || e.key === "S") {
-        // Only restart if not typing in an input other than our game input
-        if (document.activeElement !== inputRef.current) {
-          restartGame();
-        }
+    const timer = setInterval(() => {
+      const seconds = (Date.now() - startedAt.current) / 1000;
+      if (seconds < duration) {
+        setElapsed(seconds);
+        return;
       }
-    }
-    window.addEventListener("keydown", onWindowKeyDown);
-    return () => window.removeEventListener("keydown", onWindowKeyDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings]);
-
-  // Countdown timer
-  useEffect(() => {
-    timerRef.current = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(timerRef.current!);
-          return 0;
-        }
-        return prev - 1;
+      clearInterval(timer);
+      setLastResult({
+        settings,
+        attempts: attemptsRef.current,
+        startedAt: new Date(startedAt.current).toISOString(),
       });
-    }, 1000);
-    return () => clearInterval(timerRef.current!);
-  }, []);
-
-  // End game when timer hits 0
-  useEffect(() => {
-    if (timeLeft === 0 && !gameOver.current) {
-      gameOver.current = true;
-      setLastResult(
-        attemptsRef.current,
-        scoreRef.current,
-        gameStartedAt.current,
-      );
       navigate("/results");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeLeft]);
+    }, 100);
+    return () => clearInterval(timer);
+  }, [duration, navigate, setLastResult, settings]);
 
-  function advanceProblem(userAnswer: number) {
-    const timeTaken = Date.now() - problemStartTime.current;
-    const attempt: ProblemAttempt = {
-      operation: problem.operation,
-      operand1: problem.operand1,
-      operand2: problem.operand2,
-      correctAnswer: problem.answer,
-      userAnswer,
-      isCorrect: true,
-      timeTakenMs: timeTaken,
-    };
-    attemptsRef.current.push(attempt);
-    scoreRef.current += 1;
-    setScore((s) => s + 1);
-    setFlashGreen(true);
-    setTimeout(() => setFlashGreen(false), 200);
-    const next = generateProblem(settings);
-    setProblem(next);
-    problemStartTime.current = Date.now();
-    setInputValue("");
-  }
-
-  function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    // Allow: digits, backspace, delete, arrows, tab, minus (for negative), home/end
-    const allowed = [
-      "Backspace",
-      "Delete",
-      "ArrowLeft",
-      "ArrowRight",
-      "Tab",
-      "Home",
-      "End",
-      "-",
-    ];
-    if (!allowed.includes(e.key) && !/^\d$/.test(e.key)) {
+  // S restarts, whether or not the answer field has focus
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key.toLowerCase() !== "s" || e.metaKey || e.ctrlKey || e.altKey)
+        return;
       e.preventDefault();
+      onRestart();
     }
-    if (e.key === "s" || e.key === "S") {
-      e.preventDefault();
-      restartGame();
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onRestart]);
+
+  function handleChange(raw: string) {
+    // Digits only, except a leading minus
+    const value = raw.replace(/[^0-9-]/g, "").replace(/(?!^)-/g, "");
+    if (parseInt(value, 10) !== problem.answer) {
+      setInput(value);
       return;
     }
+
+    const now = Date.now();
+    if (now - startedAt.current >= duration * 1000) return; // time's up
+    attemptsRef.current = [
+      ...attemptsRef.current,
+      {
+        operation: problem.operation,
+        operand1: problem.operand1,
+        operand2: problem.operand2,
+        correctAnswer: problem.answer,
+        userAnswer: problem.answer,
+        isCorrect: true,
+        timeTakenMs: now - problemShownAt.current,
+      },
+    ];
+    problemShownAt.current = now;
+    setAttempts(attemptsRef.current);
+    setProblem(generateProblem(settings));
+    setInput("");
   }
 
-  function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
-    // Strip any non-numeric characters except leading minus
-    const raw = e.target.value.replace(/[^0-9\-]/g, "").replace(/(?!^)-/g, "");
-    setInputValue(raw);
-
-    const parsed = parseInt(raw, 10);
-    if (!isNaN(parsed) && raw !== "" && raw !== "-") {
-      if (parsed === problem.answer) {
-        advanceProblem(parsed);
-      }
-    }
-  }
-
-  const timerPct = timeLeft / settings.duration;
-  const timerColor =
-    timerPct > 0.4
-      ? "text-gray-100"
-      : timerPct > 0.15
-        ? "text-yellow-400"
-        : "text-red-400";
+  const left = Math.ceil(duration - elapsed);
+  const nearlyDone = left <= duration * 0.15;
 
   return (
-    <div
-      className="min-h-screen flex flex-col items-center justify-center select-none"
+    <main
+      className="grid h-dvh min-h-[480px] grid-rows-[auto_1fr_auto] px-[18px] pb-3.5 pt-[18px] sm:px-10 sm:pb-6 sm:pt-7"
       onClick={() => inputRef.current?.focus()}
     >
-      {/* Timer bar */}
-      {settings.showTimerBar && (
-        <div className="fixed top-0 left-0 right-0 h-1">
-          <div
-            ref={barRef}
-            className={`h-full ${timerPct > 0.4 ? "bg-blue-500" : timerPct > 0.15 ? "bg-yellow-400" : "bg-red-500"}`}
-          />
-        </div>
-      )}
-
-      {/* Header row */}
-      <div className="absolute top-6 left-0 right-0 flex justify-between items-center px-10">
-        <div
-          className={`font-mono text-5xl font-bold tabular-nums ${timerColor}`}
-        >
-          {timeLeft}
-        </div>
-        <div className="text-right">
-          <div
-            className={`font-mono text-5xl font-bold tabular-nums transition-colors ${flashGreen ? "text-green-400" : "text-gray-100"}`}
-          >
-            {score}
-          </div>
-          <div className="text-xs text-gray-600 mt-0.5">score</div>
-        </div>
+      <div className="flex justify-between">
+        <Figure
+          value={left}
+          label="seconds left"
+          className={nearlyDone ? "text-slow-text" : ""}
+        />
+        <Figure
+          value={attempts.length}
+          label="correct"
+          className="text-right"
+        />
       </div>
 
-      {/* Problem + input */}
-      <div className="flex flex-col items-center gap-8 mt-10">
+      <div className="grid content-center justify-items-center gap-[22px]">
         <div
-          className={`font-mono text-7xl sm:text-8xl font-bold text-gray-100 tabular-nums tracking-tight animate-fade-in`}
-          key={`${problem.operand1}-${problem.operand2}-${problem.operation}`}
+          aria-live="polite"
+          className="whitespace-nowrap font-display font-semibold leading-none tabular-nums"
+          style={{ fontSize: "clamp(68px, 15vw, 176px)" }}
         >
           {problem.displayStr}
         </div>
-
-        <div className="flex items-center">
-          <input
-            ref={inputRef}
-            type="number"
-            className={`font-mono text-5xl sm:text-6xl font-bold text-center bg-transparent border-0 border-b-4 w-48 text-gray-100 focus:outline-none tabular-nums caret-blue-400 transition-colors border-gray-600 focus:border-blue-500`}
-            value={inputValue}
-            onChange={handleChange}
-            onKeyDown={handleKeyDown}
-            autoFocus
-            inputMode="numeric"
-            autoComplete="off"
-          />
-        </div>
-        <p className="text-xs text-gray-700">
-          Type the answer &nbsp;·&nbsp; <kbd className="font-mono">S</kbd> to
-          restart
-        </p>
+        <input
+          ref={inputRef}
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          aria-label="Your answer"
+          className="answer-input"
+          value={input}
+          onChange={(e) => handleChange(e.target.value)}
+        />
       </div>
+
+      <div className="grid gap-2.5">
+        {showTimerBar && (
+          <SplitStrip
+            answers={timeline(toAnswers(attempts))}
+            duration={duration}
+            height={100}
+            now={elapsed}
+          />
+        )}
+        <div className="flex justify-center gap-[22px]">
+          <button type="button" className="btn-link" onClick={onRestart}>
+            Restart <kbd>S</kbd>
+          </button>
+          <button
+            type="button"
+            className="btn-link"
+            onClick={() => navigate("/home")}
+          >
+            Quit
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function Figure({
+  value,
+  label,
+  className,
+}: {
+  value: number;
+  label: string;
+  className: string;
+}) {
+  return (
+    <div className={className}>
+      <b className="block font-display text-[52px] font-semibold leading-none tabular-nums sm:text-[72px]">
+        {value}
+      </b>
+      <small className="text-muted">{label}</small>
     </div>
   );
 }

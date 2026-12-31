@@ -1,213 +1,196 @@
 import { useEffect, useMemo, useState } from "react";
-import { useAuth } from "../context/AuthContext";
-import { fetchAllSessions, fetchAllAttempts } from "../lib/supabase";
-import { computeInsights } from "../lib/insights";
-import { PRESETS } from "../lib/gameLogic";
-import type { InsightsData, GameSession, DbProblemAttempt } from "../types";
+import { Link } from "react-router-dom";
+import ColumnChart from "../components/charts/ColumnChart";
+import OperationTrend from "../components/charts/OperationTrend";
+import TimesTable from "../components/charts/TimesTable";
+import TrendChart from "../components/charts/TrendChart";
 import Navbar from "../components/common/Navbar";
+import Overview from "../components/insights/Overview";
+import RecentDrills from "../components/insights/RecentDrills";
+import SlowestRepeats from "../components/insights/SlowestRepeats";
+import { useAuth } from "../context/AuthContext";
+import { OPERATION_SYMBOLS, PRESETS, operationLabel } from "../lib/gameLogic";
 import {
-  InsightStatCards,
-  ScoreTrendChart,
-  TimeOfDayChart,
-  DayOfWeekChart,
-  AvgTimeChart,
-  OperationVolumeChart,
-  WeakAreasTable,
-  SlowestProblemsTable,
-  MultTableHeatmap,
-  ImprovementCard,
-} from "../components/insights/Charts";
+  buildDrills,
+  currentStreak,
+  rolling5,
+  scoreOf,
+  summarize,
+  timesTable,
+  trend,
+} from "../lib/insights";
+import { fetchAttempts, fetchSessions } from "../lib/supabase";
+import type { Bucket, Drill } from "../types";
 
 export default function InsightsPage() {
-  const { user } = useAuth();
-  const [allSessions, setAllSessions] = useState<GameSession[]>([]);
-  const [allAttempts, setAllAttempts] = useState<DbProblemAttempt[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [selectedPreset, setSelectedPreset] = useState<string>("all");
+  const userId = useAuth().user?.id;
+  const [drills, setDrills] = useState<Drill[] | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!user) return;
-
-    async function load() {
-      setLoading(true);
-      const [sessionsRes, attemptsRes] = await Promise.all([
-        fetchAllSessions(user!.id),
-        fetchAllAttempts(user!.id),
+    if (!userId) return;
+    let current = true;
+    async function load(id: string) {
+      const [sessions, attempts] = await Promise.all([
+        fetchSessions(id),
+        fetchAttempts(id),
       ]);
-
-      if (sessionsRes.error || attemptsRes.error) {
-        setError("Failed to load insights. Check your Supabase connection.");
-        setLoading(false);
-        return;
-      }
-
-      setAllSessions(sessionsRes.data ?? []);
-      setAllAttempts(attemptsRes.data ?? []);
-      setLoading(false);
+      if (current) setDrills(buildDrills(sessions, attempts));
     }
-
-    load();
-  }, [user]);
-
-  // Derive which presets have sessions
-  const presentPresetIds = useMemo(() => {
-    const ids = new Set(allSessions.map((s) => s.settings?.preset ?? "custom"));
-    return ids;
-  }, [allSessions]);
-
-  const insights = useMemo(() => {
-    if (allSessions.length === 0) return null;
-    let sessions = allSessions;
-    let attempts = allAttempts;
-    if (selectedPreset !== "all") {
-      sessions = allSessions.filter(
-        (s) => (s.settings?.preset ?? "custom") === selectedPreset,
-      );
-      const sessionIds = new Set(sessions.map((s) => s.id));
-      attempts = allAttempts.filter((a) => sessionIds.has(a.session_id));
-    }
-    return computeInsights(sessions, attempts);
-  }, [allSessions, allAttempts, selectedPreset]);
+    load(userId).catch((error) => {
+      console.error("Failed to load insights:", error);
+      if (current) setFailed(true);
+    });
+    return () => {
+      current = false;
+    };
+  }, [userId]);
 
   return (
-    <div className="min-h-screen">
+    <>
       <Navbar />
-      <main className="max-w-5xl mx-auto px-4 py-10">
-        <div className="mb-8 flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-100 mb-1">Insights</h1>
-            <p className="text-sm text-gray-500">
-              Analyse your performance patterns and track improvement
-            </p>
-          </div>
-          {!loading && allSessions.length > 0 && (
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-gray-500 whitespace-nowrap">
-                Preset:
-              </label>
-              <select
-                className="bg-gray-800 border border-gray-700 text-gray-100 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                value={selectedPreset}
-                onChange={(e) => setSelectedPreset(e.target.value)}
-              >
-                <option value="all">All</option>
-                {PRESETS.filter((p) => presentPresetIds.has(p.id)).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-                {presentPresetIds.has("custom") && (
-                  <option value="custom">Custom</option>
-                )}
-              </select>
-            </div>
-          )}
-        </div>
-
-        {loading && (
-          <div className="flex items-center justify-center h-64">
-            <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-          </div>
-        )}
-
-        {!loading && error && (
-          <div className="card text-red-400 text-sm">{error}</div>
-        )}
-
-        {!loading && insights && insights.totalSessions === 0 && (
-          <div className="card text-center py-16">
-            <p className="text-gray-400 text-lg font-medium mb-2">
-              No sessions yet
-            </p>
-            <p className="text-gray-600 text-sm">
-              Complete a drill to start seeing insights.
-            </p>
-          </div>
-        )}
-
-        {!loading && insights && insights.totalSessions > 0 && (
-          <div className="space-y-6 animate-fade-in">
-            <InsightStatCards data={insights} />
-
-            <ImprovementCard
-              data={insights.improvementTrend}
-              consistency={insights.consistencyScore}
-            />
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <ScoreTrendChart data={insights.scoreTrend} />
-              <DayOfWeekChart data={insights.dayOfWeek} />
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <TimeOfDayChart data={insights.timeOfDay} />
-              <OperationVolumeChart data={insights.operationVolume} />
-            </div>
-
-            <AvgTimeChart
-              data={insights.operationStats}
-              trendData={insights.operationTimeTrend}
-            />
-
-            {insights.multHeatmap.length > 0 && (
-              <MultTableHeatmap data={insights.multHeatmap} />
+      <main className="page">
+        {drills && drills.length > 0 ? (
+          <Insights drills={drills} />
+        ) : (
+          <>
+            <h1>Insights</h1>
+            {failed ? (
+              <p role="alert" className="error-note">
+                Your drills couldn't be loaded. Check your connection and
+                refresh the page.
+              </p>
+            ) : drills ? (
+              <p className="text-muted">
+                Finish a drill and your progress will show up here.{" "}
+                <Link to="/home" className="btn-link btn-link-strong">
+                  Pick a drill
+                </Link>
+              </p>
+            ) : (
+              <div className="spinner" role="status" aria-label="Loading" />
             )}
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <WeakAreasTable data={insights.weakAreas} />
-              <SlowestProblemsTable data={insights.slowestProblems} />
-            </div>
-
-            <RecentSessions data={insights.scoreTrend} />
-          </div>
+          </>
         )}
       </main>
-    </div>
+    </>
   );
 }
 
-function RecentSessions({ data }: { data: InsightsData["scoreTrend"] }) {
-  const recent = [...data].reverse().slice(0, 30);
-  if (recent.length === 0) return null;
+function Insights({ drills }: { drills: Drill[] }) {
+  // Open on whatever was played last
+  const [preset, setPreset] = useState(drills[drills.length - 1].preset);
+  const [now] = useState(() => new Date());
+  const summary = useMemo(() => summarize(drills, preset), [drills, preset]);
+  const cells = useMemo(() => timesTable(drills), [drills]);
+  if (!summary) return null;
+
+  const played = new Set(drills.map((d) => d.preset));
+  const slowestAverage = Math.max(
+    1,
+    ...summary.operations.flatMap((o) => rolling5(o.trend.map((t) => t.sec))),
+  );
+  const shown = Math.min(30, summary.drills.length);
 
   return (
-    <div className="card overflow-hidden">
-      <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-4">
-        Recent sessions
-      </h3>
-      <div
-        className="overflow-y-auto scrollbar-thin pr-2"
-        style={{ maxHeight: "calc(5 * 2.5rem)" }}
-      >
-        <div className="space-y-0">
-          {recent.map((s, i) => {
-            const dt = new Date(s.timestamp);
-            const dateStr = dt.toLocaleDateString("en-US", {
-              month: "short",
-              day: "numeric",
-            });
-            const timeStr = dt.toLocaleTimeString("en-US", {
-              hour: "numeric",
-              minute: "2-digit",
-            });
-            return (
-              <div
-                key={i}
-                className="flex items-center justify-between text-sm border-b border-gray-800/50 last:border-0 py-2"
-              >
-                <span className="text-gray-400">
-                  {dateStr}{" "}
-                  <span className="text-gray-600 text-xs">{timeStr}</span>
-                </span>
-                <span className="font-mono font-semibold text-gray-200 tabular-nums">
-                  {s.score}
-                </span>
+    <>
+      <section className="flex items-center gap-5">
+        <h1>Insights</h1>
+        <select
+          className="select"
+          aria-label="Preset"
+          value={preset}
+          onChange={(e) => setPreset(e.target.value)}
+        >
+          {PRESETS.filter((p) => played.has(p.id)).map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+          {played.has("custom") && <option value="custom">Custom</option>}
+          <option value="all">All presets</option>
+        </select>
+      </section>
+
+      <Overview summary={summary} streak={currentStreak(drills, now)} />
+
+      <section>
+        <h2 className="mb-3">
+          {summary.perMinute ? "Score per minute" : "Score"}
+          {shown > 1 && `, last ${shown} drills`}
+        </h2>
+        <TrendChart
+          points={trend(summary.drills, scoreOf(summary), 30)}
+          height={290}
+          perMinute={summary.perMinute}
+          showPreset={preset === "all"}
+        />
+      </section>
+
+      {summary.operations.length > 0 && (
+        <section>
+          <h2 className="mb-3">Seconds per answer, drill by drill</h2>
+          <div className="grid grid-cols-2 gap-x-[18px] gap-y-[22px] sm:gap-[30px] min-[901px]:grid-cols-4">
+            {summary.operations.map((o) => (
+              <div key={o.operation} className="min-w-0">
+                <div className="mb-1 flex flex-wrap items-baseline gap-x-2 font-medium">
+                  <b>{OPERATION_SYMBOLS[o.operation]}</b>
+                  {operationLabel(o.operation)}
+                  <small className="w-full font-normal text-muted sm:ml-auto sm:w-auto">
+                    {o.avgSec.toFixed(1)} s overall
+                  </small>
+                </div>
+                <OperationTrend summary={o} max={slowestAverage} />
+                <p className="mt-1 text-sm text-muted">
+                  {o.count.toLocaleString("en-US")} problems, {o.pct}%
+                </p>
               </div>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <div className="grid gap-x-16 gap-y-11 min-[901px]:grid-cols-2">
+        <section className="min-w-0">
+          <h2 className="mb-3">Best day</h2>
+          <ColumnChart
+            buckets={summary.byDay}
+            label="Average score by day of the week"
+          />
+        </section>
+        <section className="min-w-0">
+          <h2 className="mb-3">Best hour</h2>
+          <ColumnChart
+            buckets={wakingHours(summary.byHour)}
+            label="Average score by hour of the day"
+          />
+        </section>
       </div>
-    </div>
+
+      <div className="-mb-4 border-t border-rule pt-8">
+        <h2 className="!text-[32px] sm:!text-[36px]">Facts to practice</h2>
+        <p className="text-muted">
+          These two use every drill you have done, whatever the preset.
+        </p>
+      </div>
+      <div className="grid gap-x-16 gap-y-11 min-[901px]:grid-cols-2">
+        <section className="min-w-0">
+          <h2 className="mb-2">Times tables, average seconds</h2>
+          <p className="mb-3.5 text-muted">
+            Half a table is enough, since 7 × 8 and 8 × 7 are counted together.
+          </p>
+          <TimesTable cells={cells} />
+        </section>
+        <SlowestRepeats drills={drills} />
+      </div>
+
+      <RecentDrills drills={summary.drills} showPreset={preset === "all"} />
+    </>
   );
+}
+
+/** Starts the day at 6am, or at the first drill if it was before that. */
+function wakingHours(hours: Bucket[]): Bucket[] {
+  const first = hours.findIndex((h) => h.count > 0);
+  return hours.slice(Math.min(6, first));
 }

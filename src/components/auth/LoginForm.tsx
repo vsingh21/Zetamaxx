@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
+import Field from "./Field";
 
 export default function LoginForm({ onSwitch }: { onSwitch: () => void }) {
   const { signIn } = useAuth();
@@ -24,51 +25,39 @@ export default function LoginForm({ onSwitch }: { onSwitch: () => void }) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-      <div>
-        <label className="block text-xs font-medium text-gray-400 mb-1.5">
-          Email or username
-        </label>
-        <input
-          type="text"
-          className="input-field"
-          placeholder="you@example.com or mathwiz42"
-          value={identifier}
-          onChange={(e) => setIdentifier(e.target.value)}
-          required
-          autoComplete="username"
-          autoCapitalize="none"
-          spellCheck={false}
-        />
-      </div>
-      <div>
-        <label className="block text-xs font-medium text-gray-400 mb-1.5">
-          Password
-        </label>
-        <input
-          type="password"
-          className="input-field"
-          placeholder="••••••••"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-          autoComplete="current-password"
-        />
-      </div>
+    <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+      <Field
+        label="Email or username"
+        type="text"
+        value={identifier}
+        onChange={(e) => setIdentifier(e.target.value)}
+        required
+        autoComplete="username"
+        autoCapitalize="none"
+        spellCheck={false}
+      />
+      <Field
+        label="Password"
+        type="password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        required
+        autoComplete="current-password"
+      />
       {error && (
-        <p className="text-sm text-red-400 bg-red-400/10 border border-red-400/20 rounded-lg px-3 py-2">
+        <p role="alert" className="error-note">
           {error}
         </p>
       )}
-      <button type="submit" className="btn-primary mt-1" disabled={loading}>
+      <button type="submit" className="btn-primary" disabled={loading}>
         {loading ? "Signing in…" : "Sign in"}
       </button>
-      <p className="text-center text-sm text-gray-500">
+      <p className="text-muted">
         No account?{" "}
         <button
           type="button"
           onClick={onSwitch}
-          className="text-blue-400 hover:text-blue-300 transition-colors"
+          className="btn-link btn-link-strong"
         >
           Sign up
         </button>

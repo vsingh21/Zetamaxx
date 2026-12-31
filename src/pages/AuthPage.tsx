@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import LoginForm from "../components/auth/LoginForm";
 import SignupForm from "../components/auth/SignupForm";
+import Logo from "../components/common/Logo";
+import ThemeToggle from "../components/common/ThemeToggle";
 
 export default function AuthPage() {
   const { user, loading } = useAuth();
@@ -16,27 +18,53 @@ export default function AuthPage() {
   if (loading) return null;
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-4 bg-gray-950">
-      <div className="w-full max-w-sm">
-        <div className="text-center mb-8">
-          <h1 className="font-mono text-4xl font-bold text-blue-400 mb-2">
+    <div className="flex min-h-dvh flex-col">
+      <header className="flex justify-end px-5 py-4 text-sm min-[901px]:px-10">
+        <ThemeToggle />
+      </header>
+      <main className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-center px-5 py-6">
+        <div className="mb-9">
+          <p className="flex items-center gap-4 font-display text-[56px] font-semibold leading-none">
+            <Logo size={48} />
             Zetamaxx
-          </h1>
-          <p className="text-gray-500 text-sm">
-            Arithmetic speed drills, tracked
           </p>
+          <p className="mt-3 text-muted">Arithmetic speed drills, tracked</p>
         </div>
-        <div className="card">
-          <h2 className="text-lg font-semibold mb-5">
-            {mode === "login" ? "Sign in" : "Create account"}
-          </h2>
-          {mode === "login" ? (
-            <LoginForm onSwitch={() => setMode("signup")} />
-          ) : (
-            <SignupForm onSwitch={() => setMode("login")} />
-          )}
-        </div>
-      </div>
+        <h1 className="mb-5 !text-[25px]">
+          {mode === "login" ? "Sign in" : "Create account"}
+        </h1>
+        {mode === "login" ? (
+          <LoginForm onSwitch={() => setMode("signup")} />
+        ) : (
+          <SignupForm onSwitch={() => setMode("login")} />
+        )}
+      </main>
+      <SampleStrip />
+    </div>
+  );
+}
+
+// Seconds per answer in an example drill, drawn the way the app draws yours.
+const SAMPLE = [
+  1.2, 2, 1.1, 2.8, 1.6, 1.4, 3.6, 1.2, 1.9, 1, 2.3, 5.4, 1.7, 1.3, 2.5, 1.1,
+  0.9, 1.8, 3.2, 1.5, 1.2, 2.1, 4.6, 1.3, 1.6, 2.7, 1, 1.4, 2.2, 1.2, 3, 1.7,
+];
+
+function SampleStrip() {
+  return (
+    <div aria-hidden="true" className="flex h-24 items-end gap-0.5 sm:h-32">
+      {SAMPLE.map((sec, i) => (
+        <span
+          key={i}
+          className="rounded-t-[3px]"
+          style={{
+            flexGrow: sec,
+            flexBasis: 0,
+            height: `${(sec / 5.4) * 100}%`,
+            background: sec > 4 ? "var(--slow)" : "var(--mark)",
+          }}
+        />
+      ))}
     </div>
   );
 }
