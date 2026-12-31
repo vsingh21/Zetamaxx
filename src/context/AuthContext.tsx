@@ -18,7 +18,10 @@ interface AuthContextValue {
   user: User | null;
   profile: Profile | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
+  signIn: (
+    identifier: string,
+    password: string,
+  ) => Promise<{ error: Error | null }>;
   signUp: (
     email: string,
     password: string,
@@ -65,8 +68,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => subscription.unsubscribe();
   }, []);
 
-  async function handleSignIn(email: string, password: string) {
-    const { error } = await sbSignIn(email, password);
+  async function handleSignIn(identifier: string, password: string) {
+    const { error } = await sbSignIn(identifier, password);
     return { error: error as Error | null };
   }
 

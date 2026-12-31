@@ -1,0 +1,4 @@
+# Publishable keys aren't JWTs, and callers here aren't signed in yet, so the
+# platform's JWT check has to be off. The function checks the password itself.
+[functions.username-login]
+verify_jwt = false

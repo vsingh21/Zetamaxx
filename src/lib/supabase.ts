@@ -1,4 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, FunctionsHttpError } from "@supabase/supabase-js";
 import type { GameResult, DbProblemAttempt } from "../types";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
@@ -51,11 +51,39 @@ export async function signUp(
   return { data, error };
 }
 
-export async function signIn(email: string, password: string) {
-  return supabase.auth.signInWithPassword({
-    email: email.trim().toLowerCase(),
-    password,
+// Usernames can't contain "@", so its presence means an email was entered.
+export async function signIn(identifier: string, password: string) {
+  const trimmed = identifier.trim();
+  if (trimmed.includes("@")) {
+    return supabase.auth.signInWithPassword({
+      email: trimmed.toLowerCase(),
+      password,
+    });
+  }
+  return signInWithUsername(trimmed, password);
+}
+
+// Goes through an Edge Function so the matching email never reaches the browser.
+async function signInWithUsername(username: string, password: string) {
+  const { data, error } = await supabase.functions.invoke("username-login", {
+    body: { username, password },
   });
+
+  if (error) {
+    const reply =
+      error instanceof FunctionsHttpError
+        ? await error.context.json().catch(() => null)
+        : null;
+    return {
+      data: null,
+      error: new Error(
+        reply?.error ??
+          "Username sign-in is unavailable right now. Try your email instead.",
+      ),
+    };
+  }
+
+  return supabase.auth.setSession(data);
 }
 
 export async function signOut() {

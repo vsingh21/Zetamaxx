@@ -5,7 +5,7 @@ import { useAuth } from "../../context/AuthContext";
 export default function LoginForm({ onSwitch }: { onSwitch: () => void }) {
   const { signIn } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -14,7 +14,7 @@ export default function LoginForm({ onSwitch }: { onSwitch: () => void }) {
     e.preventDefault();
     setError("");
     setLoading(true);
-    const { error } = await signIn(email, password);
+    const { error } = await signIn(identifier, password);
     setLoading(false);
     if (error) {
       setError(error.message);
@@ -27,16 +27,18 @@ export default function LoginForm({ onSwitch }: { onSwitch: () => void }) {
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       <div>
         <label className="block text-xs font-medium text-gray-400 mb-1.5">
-          Email
+          Email or username
         </label>
         <input
-          type="email"
+          type="text"
           className="input-field"
-          placeholder="you@example.com"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          placeholder="you@example.com or mathwiz42"
+          value={identifier}
+          onChange={(e) => setIdentifier(e.target.value)}
           required
-          autoComplete="email"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
         />
       </div>
       <div>
