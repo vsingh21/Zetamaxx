@@ -1,0 +1,31 @@
+name: Supabase Keepalive
+
+# Supabase pauses free-plan projects after about a week of low activity, which
+# takes the API hostname offline. A few database reads a day help prevent that.
+
+on:
+  schedule:
+    - cron: "17 9 * * *" # daily, 09:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    name: Query database
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read from each table
+        env:
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY }}
+        # Row-level security hides all rows from this key, so no data is returned.
+        run: |
+          for table in profiles game_sessions problem_attempts; do
+            curl --fail --silent --show-error --output /dev/null \
+              --max-time 30 --retry 3 --retry-delay 10 --retry-all-errors \
+              --write-out "$table: HTTP %{http_code}\n" \
+              --header "apikey: $SUPABASE_KEY" \
+              "$SUPABASE_URL/rest/v1/$table?select=id&limit=1"
+          done
