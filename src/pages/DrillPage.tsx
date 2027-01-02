@@ -5,7 +5,7 @@ import TrendChart from "../components/charts/TrendChart";
 import Navbar from "../components/common/Navbar";
 import MissedAnswers from "../components/results/MissedAnswers";
 import OperationBars from "../components/results/OperationBars";
-import { useDrills } from "../hooks/useDrills";
+import { GUEST, useDrills } from "../hooks/useDrills";
 import { useGameStore } from "../hooks/useGameStore";
 import { usePreferences } from "../hooks/usePreferences";
 import { formatDuration, formatWhen } from "../lib/format";
@@ -244,13 +244,17 @@ function Fact({ value, label }: { value: string; label: string }) {
 }
 
 function SaveStatus({ id }: { id: string }) {
-  const { pending, saving, save } = useDrills();
+  const { userId, pending, saving, save } = useDrills();
   const waiting = pending.some((p) => p.drill.id === id);
 
   return (
     <span role="status" className="text-sm sm:ml-auto">
       {!waiting ? (
-        "✓ Result saved"
+        userId === GUEST ? (
+          "✓ Kept in this browser"
+        ) : (
+          "✓ Result saved"
+        )
       ) : saving ? (
         "Saving…"
       ) : (

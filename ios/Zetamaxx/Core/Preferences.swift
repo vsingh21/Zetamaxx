@@ -73,6 +73,33 @@ struct Preferences: Equatable, Sendable {
         }
     }
 
+    // MARK: Without an account
+
+    private static let goalKey = "guestGoal"
+    private static let savedKey = "guestSavedDrills"
+
+    /// The preferences of someone playing without an account.
+    static var guest: Preferences {
+        get {
+            var preferences = Preferences()
+            let defaults = UserDefaults.standard
+            if let goal = defaults.object(forKey: goalKey) as? Int, goals.contains(goal) {
+                preferences.goal = goal
+            }
+            if let data = defaults.data(forKey: savedKey),
+                let packed = try? JSONDecoder().decode([PackedDrill].self, from: data)
+            {
+                preferences.saved = packed.compactMap(\.drill)
+            }
+            return preferences
+        }
+        set {
+            UserDefaults.standard.set(newValue.goal, forKey: goalKey)
+            UserDefaults.standard.set(
+                try? JSONEncoder().encode(newValue.saved.map(PackedDrill.init)), forKey: savedKey)
+        }
+    }
+
     /// Adds a drill, or renames it if the same setup is already there.
     mutating func keep(_ drill: SavedDrill) {
         if let index = saved.firstIndex(where: { $0.setup == drill.setup }) {

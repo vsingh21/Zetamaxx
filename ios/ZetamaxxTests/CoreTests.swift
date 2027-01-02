@@ -385,3 +385,35 @@ struct MistakeTests {
         #expect(UnsavedDrills.load(for: user).isEmpty)
     }
 }
+
+@Suite(.serialized) struct GuestTests {
+    @Test func drillsWithoutAnAccountAreKeptApart() {
+        let before = UnsavedDrills.load(for: nil)
+        defer { UnsavedDrills.store(before, for: nil) }
+        let user = UUID()
+        let finished = FinishedDrill(
+            settings: Preset.all[0].settings,
+            drill: drill(3, answers: [answer(.addition, 2, 3, 1)]), answerIDs: [UUID()])
+        UnsavedDrills.store([finished], for: nil)
+        #expect(UnsavedDrills.load(for: nil).map(\.drill.id) == [finished.drill.id])
+        #expect(UnsavedDrills.load(for: nil).first?.answerIDs == finished.answerIDs)
+        #expect(UnsavedDrills.load(for: user).isEmpty)
+        UnsavedDrills.store([], for: nil)
+        #expect(UnsavedDrills.load(for: nil).isEmpty)
+    }
+
+    @Test func preferencesWithoutAnAccountAreRemembered() {
+        let before = Preferences.guest
+        defer { Preferences.guest = before }
+        var settings = Preset.all[1].settings
+        settings.duration = 90
+        settings.resolvePreset()
+        var chosen = Preferences()
+        chosen.goal = 10
+        chosen.keep(SavedDrill(name: "Quick sums", settings: settings))
+        Preferences.guest = chosen
+        #expect(Preferences.guest.goal == 10)
+        #expect(Preferences.guest.saved.map(\.name) == ["Quick sums"])
+        #expect(Preferences.guest.saved.first?.setup == chosen.saved.first?.setup)
+    }
+}

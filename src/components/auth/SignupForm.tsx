@@ -11,6 +11,7 @@ export default function SignupForm({ onSwitch }: { onSwitch: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [confirm, setConfirm] = useState(false);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -28,14 +29,31 @@ export default function SignupForm({ onSwitch }: { onSwitch: () => void }) {
       return;
     }
     setLoading(true);
-    const { error } = await signUp(email, password, username);
+    const { error, confirm } = await signUp(email, password, username);
     setLoading(false);
     if (error) {
       setError(error.message);
+    } else if (confirm) {
+      setConfirm(true);
     } else {
       navigate("/home");
     }
   }
+
+  if (confirm)
+    return (
+      <p role="status">
+        Check your email to confirm your account, then{" "}
+        <button
+          type="button"
+          onClick={onSwitch}
+          className="btn-link btn-link-strong"
+        >
+          sign in
+        </button>
+        .
+      </p>
+    );
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-5">

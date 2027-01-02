@@ -62,6 +62,12 @@ enum Backend {
         }
     }
 
+    /// Removes the account with everything in it, by way of a database function
+    /// that can only ever delete whoever calls it.
+    static func deleteAccount() async throws {
+        try await client.rpc("delete_account").execute()
+    }
+
     static func username(for user: UUID) async throws -> String? {
         struct Profile: Decodable { let username: String }
         let rows: [Profile] = try await client.from("profiles")

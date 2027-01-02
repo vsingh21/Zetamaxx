@@ -1,19 +1,24 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
+import { hasGuestDrills } from "../hooks/useDrills";
 import LoginForm from "../components/auth/LoginForm";
 import SignupForm from "../components/auth/SignupForm";
 import Logo from "../components/common/Logo";
 import ThemeToggle from "../components/common/ThemeToggle";
 
 export default function AuthPage() {
-  const { user, loading } = useAuth();
+  const { user, guest, playAsGuest, loading } = useAuth();
   const navigate = useNavigate();
+  // A guest who asked to sign in stays here; otherwise they go on playing
+  const signingIn = useLocation().state?.signIn === true;
+  const [hasDrills] = useState(hasGuestDrills);
   const [mode, setMode] = useState<"login" | "signup">("login");
 
   useEffect(() => {
-    if (!loading && user) navigate("/home", { replace: true });
-  }, [user, loading, navigate]);
+    if (!loading && (user || (guest && !signingIn)))
+      navigate("/home", { replace: true });
+  }, [user, guest, signingIn, loading, navigate]);
 
   if (loading) return null;
 
@@ -38,6 +43,31 @@ export default function AuthPage() {
         ) : (
           <SignupForm onSwitch={() => setMode("login")} />
         )}
+        <div className="mt-7 border-t border-rule pt-5">
+          <button
+            type="button"
+            className="btn-link btn-link-strong"
+            onClick={() => {
+              playAsGuest();
+              navigate("/home");
+            }}
+          >
+            Play without an account
+          </button>
+          <p className="mt-2 text-sm text-muted">
+            {hasDrills
+              ? "The drills in this browser are added to your account when you sign in."
+              : "Your drills stay in this browser. An account keeps them on every device."}
+          </p>
+        </div>
+        <p className="mt-8 flex gap-5 text-sm">
+          <Link to="/privacy" className="btn-link">
+            Privacy policy
+          </Link>
+          <Link to="/support" className="btn-link">
+            Support
+          </Link>
+        </p>
       </main>
       <SampleStrip />
     </div>

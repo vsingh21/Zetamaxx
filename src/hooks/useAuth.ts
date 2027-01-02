@@ -6,6 +6,9 @@ interface AuthContextValue {
   user: User | null;
   profile: Profile | null;
   loading: boolean;
+  /** Playing without an account, with everything kept in the browser. */
+  guest: boolean;
+  playAsGuest: () => void;
   signIn: (
     identifier: string,
     password: string,
@@ -14,7 +17,7 @@ interface AuthContextValue {
     email: string,
     password: string,
     username: string,
-  ) => Promise<{ error: Error | null }>;
+  ) => Promise<{ error: Error | null; confirm: boolean }>; // by email first
   signOut: () => Promise<void>;
 }
 

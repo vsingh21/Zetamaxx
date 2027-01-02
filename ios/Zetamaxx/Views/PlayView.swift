@@ -169,24 +169,52 @@ struct PlayView: View {
     }
 }
 
+/// Pages on the website that the app links to.
+enum Site {
+    static let privacy = URL(string: "https://zetamaxx.virajsingh.dev/privacy")!
+    static let support = URL(string: "https://zetamaxx.virajsingh.dev/support")!
+}
+
 /// The page title, with the account menu beside it.
 struct Header: View {
     let title: String
     @Environment(AppModel.self) private var model
     @AppStorage("lightMode") private var lightMode = false
+    @State private var deleting = false
+    @State private var deleteFailed = false
 
     var body: some View {
+        let guest = model.account == .guest
         HStack {
             Text(title).font(.display(.largeTitle)).accessibilityAddTraits(.isHeader)
             Spacer()
             Menu {
-                Section(model.username ?? "Account") {
+                Section(guest ? "Playing without an account" : model.username ?? "Account") {
                     Button(
                         lightMode ? "Dark mode" : "Light mode",
                         systemImage: lightMode ? "moon" : "sun.max"
                     ) { lightMode.toggle() }
-                    Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") {
-                        Task { await model.signOut() }
+                    if guest {
+                        Button("Sign in or sign up", systemImage: "person.badge.plus") {
+                            model.stopPlayingAsGuest()
+                        }
+                    } else {
+                        Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") {
+                            Task { await model.signOut() }
+                        }
+                    }
+                }
+                Section {
+                    Link(destination: Site.support) {
+                        Label("Help and support", systemImage: "questionmark.circle")
+                    }
+                    Link(destination: Site.privacy) {
+                        Label("Privacy policy", systemImage: "hand.raised")
+                    }
+                }
+                if !guest {
+                    Button("Delete account", systemImage: "trash", role: .destructive) {
+                        deleting = true
                     }
                 }
             } label: {
@@ -196,6 +224,23 @@ struct Header: View {
                     .contentShape(.rect)
             }
             .accessibilityLabel("Account")
+        }
+        .alert("Delete your account?", isPresented: $deleting) {
+            Button("Delete account", role: .destructive) {
+                Task {
+                    do { try await model.deleteAccount() } catch { deleteFailed = true }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "This deletes your account and every drill in it, here and on the website. It can't be undone."
+            )
+        }
+        .alert("Your account wasn't deleted", isPresented: $deleteFailed) {
+            Button("OK") {}
+        } message: {
+            Text("Check your connection and try again.")
         }
     }
 }

@@ -35,6 +35,7 @@ final class DrillResult: Identifiable {
 final class AppModel {
     enum Account: Equatable {
         case unknown, signedOut
+        case guest  // playing without an account, with everything kept on the phone
         case signedIn(UUID)
     }
     enum Loading { case loading, loaded, failed }
@@ -50,10 +51,12 @@ final class AppModel {
     private(set) var preferencesFailed = false
 
     private var loadedAt: Date?
+    private static let guestKey = "playingAsGuest"
 
     func followAccount() async {
         for await (_, session) in Backend.client.auth.authStateChanges {
-            let next = session.map { Account.signedIn($0.user.id) } ?? .signedOut
+            let guest = UserDefaults.standard.bool(forKey: Self.guestKey)
+            let next = session.map { Account.signedIn($0.user.id) } ?? (guest ? .guest : .signedOut)
             guard next != account else { continue }  // just a refreshed token
             account = next
             username = nil
@@ -62,15 +65,67 @@ final class AppModel {
             loadedAt = nil
             preferences = Backend.storedPreferences
             preferencesFailed = false
-            if case .signedIn(let user) = next {
+            switch next {
+            case .signedIn(let user):
+                bringGuestDrills(to: user)
                 unsaved = UnsavedDrills.load(for: user).map(DrillResult.init)
                 drills = unsaved.map(\.drill).sorted { $0.at < $1.at }
                 Task { await load() }
                 Task { await saveUnsaved() }
-            } else {
-                Reminder.cancel()
+                Task { await bringGuestPreferences() }
+            case .guest: openGuest()
+            default: Reminder.cancel()
             }
         }
+    }
+
+    // MARK: Without an account
+
+    func playAsGuest() {
+        UserDefaults.standard.set(true, forKey: Self.guestKey)
+        account = .guest
+        openGuest()
+    }
+
+    /// Goes back to the sign-in screen. The drills stay on the phone, and join
+    /// the account if there is a sign-in.
+    func stopPlayingAsGuest() {
+        UserDefaults.standard.set(false, forKey: Self.guestKey)
+        account = .signedOut
+        drills = []
+        Reminder.cancel()
+    }
+
+    /// Whether signing in would bring drills along.
+    var hasGuestDrills: Bool { !UnsavedDrills.load(for: nil).isEmpty }
+
+    private func openGuest() {
+        drills = UnsavedDrills.load(for: nil).map(\.drill).sorted { $0.at < $1.at }
+        preferences = .guest
+        loading = .loaded
+        updateReminder()
+    }
+
+    /// Hands drills played without an account to the one just signed in to.
+    private func bringGuestDrills(to user: UUID) {
+        UserDefaults.standard.set(false, forKey: Self.guestKey)
+        let played = UnsavedDrills.load(for: nil)
+        guard !played.isEmpty else { return }
+        // Only let go of them once they are safely stored for the account
+        if UnsavedDrills.store(UnsavedDrills.load(for: user) + played, for: user) {
+            UnsavedDrills.store([], for: nil)
+        }
+    }
+
+    /// Gives a new account what was chosen before signing up.
+    private func bringGuestPreferences() async {
+        let guest = Preferences.guest
+        guard guest != Preferences(), let own = try? await Backend.preferences() else { return }
+        if own == Preferences() {
+            if guest.goal != Preferences.defaultGoal { await setGoal(guest.goal) }
+            for drill in guest.saved { await keep(drill) }
+        }
+        if !preferencesFailed { Preferences.guest = Preferences() }
     }
 
     func load() async {
@@ -97,7 +152,10 @@ final class AppModel {
 
     /// Picks up drills played elsewhere, and saves any that are waiting.
     func becomeActive() async {
-        guard case .signedIn = account else { return }
+        guard case .signedIn = account else {
+            if account == .guest { updateReminder() }
+            return
+        }
         await saveUnsaved()
         if loadedAt.map({ $0.timeIntervalSinceNow < -5 * 60 }) ?? (loading == .failed) {
             await load()
@@ -110,6 +168,13 @@ final class AppModel {
 
     /// Keeps a drill that has just been played, and saves it.
     func finish(_ result: DrillResult) async {
+        if account == .guest {
+            UnsavedDrills.store(UnsavedDrills.load(for: nil) + [result.finished], for: nil)
+            result.status = .saved
+            drills.append(result.drill)
+            updateReminder()
+            return
+        }
         guard case .signedIn(let user) = account else { return }
         unsaved.append(result)
         UnsavedDrills.store(unsaved.map(\.finished), for: user)
@@ -146,6 +211,10 @@ final class AppModel {
         preferences.goal = goal
         preferencesFailed = false
         updateReminder()
+        if account == .guest {
+            Preferences.guest = preferences
+            return
+        }
         do {
             try await Backend.save(goal: goal)
         } catch {
@@ -162,6 +231,10 @@ final class AppModel {
         let before = preferences.saved
         change(&preferences)
         preferencesFailed = false
+        if account == .guest {
+            Preferences.guest = preferences
+            return
+        }
         do {
             // Applied to the latest list, which may have changed on another device
             var latest = try await Backend.preferences()
@@ -183,6 +256,14 @@ final class AppModel {
     func signOut() async {
         // Forgets the session on this phone even if the server can't be reached
         try? await Backend.client.auth.signOut(scope: .local)
+    }
+
+    /// Deletes the account and every drill in it, for good.
+    func deleteAccount() async throws {
+        guard case .signedIn(let user) = account else { return }
+        try await Backend.deleteAccount()
+        UnsavedDrills.store([], for: user)
+        await signOut()
     }
 
     /// Drills played with exactly these settings.
