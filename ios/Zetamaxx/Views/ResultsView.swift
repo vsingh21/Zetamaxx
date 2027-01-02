@@ -150,7 +150,10 @@ private struct SaveStatus: View {
         HStack {
             switch result.status {
             case .saving: Text("Saving…")
-            case .saved: Label("Result saved", systemImage: "checkmark")
+            case .saved:
+                Label(
+                    model.account == .guest ? "Kept on this phone" : "Result saved",
+                    systemImage: "checkmark")
             case .failed:
                 Text("Not saved yet, but kept on this phone.").foregroundStyle(Color.slowText)
                 Button("Try again") { Task { await model.save(result) } }.buttonStyle(LinkButton())

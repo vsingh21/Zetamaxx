@@ -3,6 +3,7 @@ import SwiftUI
 struct SignInView: View {
     private enum Field { case name, username, password }
 
+    @Environment(AppModel.self) private var model
     @State private var creating = false
     @State private var name = ""  // email, or a username when signing in
     @State private var username = ""
@@ -58,6 +59,23 @@ struct SignInView: View {
                     }
                     .buttonStyle(LinkButton())
                 }
+
+                Divider().overlay(Color.rule)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Button("Play without an account") { model.playAsGuest() }
+                        .buttonStyle(LinkButton())
+                    Text(
+                        model.hasGuestDrills
+                            ? "The drills on this phone are added to your account when you sign in."
+                            : "Your drills stay on this phone. An account also keeps them on the website."
+                    )
+                    .font(.footnote).foregroundStyle(Color.muted)
+                }
+                Link("Privacy policy", destination: Site.privacy)
+                    .font(.footnote)
+                    .foregroundStyle(Color.muted)
+                    .frame(minHeight: 44)
             }
             .padding(24)
             .padding(.top, 40)

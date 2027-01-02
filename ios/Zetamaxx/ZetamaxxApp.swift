@@ -31,7 +31,7 @@ struct RootView: View {
             Color.page.ignoresSafeArea()
         case .signedOut:
             SignInView()
-        case .signedIn:
+        case .guest, .signedIn:
             TabView {
                 PlayView().tabItem { Label("Play", systemImage: "timer") }
                 InsightsView().tabItem { Label("Insights", systemImage: "chart.xyaxis.line") }

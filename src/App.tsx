@@ -6,6 +6,8 @@ import HomePage from "./pages/HomePage";
 import GamePage from "./pages/GamePage";
 import DrillPage from "./pages/DrillPage";
 import InsightsPage from "./pages/InsightsPage";
+import PrivacyPage from "./pages/PrivacyPage";
+import SupportPage from "./pages/SupportPage";
 
 export default function App() {
   return (
@@ -45,6 +47,8 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/support" element={<SupportPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

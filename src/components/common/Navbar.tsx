@@ -6,7 +6,7 @@ import Logo from "./Logo";
 import ThemeToggle from "./ThemeToggle";
 
 export default function Navbar() {
-  const { profile, signOut } = useAuth();
+  const { profile, guest, signOut } = useAuth();
 
   // Every page but the drill itself has this bar, so drills played on another
   // device turn up without slowing one down here.
@@ -33,10 +33,25 @@ export default function Navbar() {
       </nav>
       <div className="flex w-full items-center justify-between gap-[18px] text-sm sm:ml-auto sm:w-auto">
         <ThemeToggle />
-        <span className="text-muted">{profile?.username}</span>
-        <button type="button" className="btn-link" onClick={signOut}>
-          Sign out
-        </button>
+        <Link to="/support" className="btn-link">
+          Help
+        </Link>
+        {guest ? (
+          <Link
+            to="/"
+            state={{ signIn: true }}
+            className="btn-link btn-link-strong"
+          >
+            Sign in or sign up
+          </Link>
+        ) : (
+          <>
+            <span className="text-muted">{profile?.username}</span>
+            <button type="button" className="btn-link" onClick={signOut}>
+              Sign out
+            </button>
+          </>
+        )}
       </div>
     </header>
   );

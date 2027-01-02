@@ -110,3 +110,17 @@ $$;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE PROCEDURE public.handle_new_user();
+
+-- ── Account deletion ──────────────────────────────────────────────────────────
+-- Lets a signed-in user delete their own account, and nobody else's. Their
+-- profile, sessions and attempts go with it through ON DELETE CASCADE.
+CREATE OR REPLACE FUNCTION public.delete_account()
+RETURNS VOID
+LANGUAGE sql
+SECURITY DEFINER SET search_path = ''
+AS $$
+  DELETE FROM auth.users WHERE id = auth.uid();
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.delete_account() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.delete_account() TO authenticated;

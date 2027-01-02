@@ -86,6 +86,15 @@ async function signInWithUsername(username: string, password: string) {
   return supabase.auth.setSession(data);
 }
 
+/**
+ * Removes the account with everything in it, by way of a database function
+ * that can only ever delete whoever calls it.
+ */
+export async function deleteAccount() {
+  const { error } = await supabase.rpc("delete_account");
+  if (error) throw error;
+}
+
 export async function signOut() {
   return supabase.auth.signOut();
 }
