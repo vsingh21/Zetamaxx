@@ -1,10 +1,18 @@
+import { useEffect } from "react";
 import { Link, NavLink } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
+import { useDrills } from "../../hooks/useDrills";
 import Logo from "./Logo";
 import ThemeToggle from "./ThemeToggle";
 
 export default function Navbar() {
   const { profile, signOut } = useAuth();
+
+  // Every page but the drill itself has this bar, so drills played on another
+  // device turn up without slowing one down here.
+  useEffect(() => {
+    useDrills.getState().refresh();
+  }, []);
 
   return (
     <header className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-x-3 gap-y-1 px-5 py-4 min-[901px]:px-10">

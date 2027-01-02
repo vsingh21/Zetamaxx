@@ -44,6 +44,7 @@ struct DrillSummary: Sendable {
     let recentCount: Int  // drills in the recent average, up to five
     let recentAvg: Double
     let changePct: Double?  // against the five drills before those
+    let firstTryPct: Int?  // right first time, in the last 10 that recorded it
     let problems: Int
     let operations: [OperationSummary]
 
@@ -63,6 +64,8 @@ struct DrillSummary: Sendable {
             previous.count == 5 && previous.mean > 0
             ? ((recent.mean - previous.mean) / previous.mean * 100).rounded1 : nil
 
+        firstTryPct = Self.firstTryPct(drills.filter { $0.missed != nil }.suffix(10))
+
         let answers = drills.flatMap(\.answers)
         problems = answers.count
         operations = MathOperation.allCases.compactMap { op in
@@ -76,6 +79,15 @@ struct DrillSummary: Sendable {
                 operation: op, count: secs.count, avgSec: secs.mean.rounded1,
                 trend: rolling5(perDrill))
         }
+    }
+
+    /// Share of answers right first time, from drills that recorded mistakes.
+    static func firstTryPct(_ drills: some Sequence<Drill>) -> Int? {
+        let tracked = drills.filter { $0.missed != nil && $0.score > 0 }
+        guard !tracked.isEmpty else { return nil }
+        let solved = tracked.reduce(0) { $0 + $1.score }
+        let missed = tracked.reduce(0) { $0 + ($1.missed ?? 0) }
+        return Int((Double(solved - missed) / Double(solved) * 100).rounded())
     }
 
     /// The last `limit` drills, with a rolling average over the full history.
@@ -93,6 +105,20 @@ struct DrillSummary: Sendable {
 extension [Answer] {
     func seconds(for op: MathOperation) -> [Double] {
         filter { $0.problem.operation == op }.map(\.sec)
+    }
+}
+
+/// When each answer came in the best of these drills, to race against.
+func bestPace(_ drills: [Drill]) -> [Double]? {
+    // The latest of them, when several share the best score
+    let best = drills.filter { $0.ordered && !$0.answers.isEmpty }
+        .reduce(nil as Drill?) { best, next in
+            if let best, best.score > next.score { best } else { next }
+        }
+    var end = 0.0
+    return best?.answers.map { answer in
+        end += answer.sec
+        return end
     }
 }
 

@@ -5,6 +5,7 @@ struct AdjustView: View {
     @Binding var settings: GameSettings
     @Environment(\.dismiss) private var dismiss
     @AppStorage("showGraph") private var showGraph = true
+    @AppStorage("showPace") private var showPace = true
 
     // Each pair shares its number ranges, because the second operation is made
     // by reversing the first.
@@ -40,8 +41,19 @@ struct AdjustView: View {
                             if pair.contains(where: settings.enabled.contains) { ranges(pair) }
                         }
                     }
-                    section("Graph") {
-                        Toggle("Show it while I play", isOn: $showGraph).tint(.brand)
+                    section("Mix") {
+                        grid(columns: 2) {
+                            Chip(text: "Random", isOn: !settings.isFocused) {
+                                change { $0.focus = nil }
+                            }
+                            Chip(text: "More weak spots", isOn: settings.isFocused) {
+                                change { $0.focus = true }
+                            }
+                        }
+                    }
+                    section("Show while I play") {
+                        Toggle("Answer graph", isOn: $showGraph).tint(.brand)
+                        Toggle("Pace against my best", isOn: $showPace).tint(.brand)
                     }
                 }
                 .padding(20)

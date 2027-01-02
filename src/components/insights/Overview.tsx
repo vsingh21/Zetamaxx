@@ -52,6 +52,9 @@ export default function Overview({
             ±{spread}
           </Stat>
         )}
+        {summary.firstTryPct !== null && (
+          <Stat label="Right first time">{summary.firstTryPct}%</Stat>
+        )}
         <Stat label="Drills">{summary.drills.length}</Stat>
         <Stat label="Problems">{summary.problems.toLocaleString("en-US")}</Stat>
         <Stat label="Streak" note={streak === 1 ? "day" : "days"}>

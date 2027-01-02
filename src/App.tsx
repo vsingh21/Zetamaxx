@@ -4,7 +4,7 @@ import ProtectedRoute from "./components/common/ProtectedRoute";
 import AuthPage from "./pages/AuthPage";
 import HomePage from "./pages/HomePage";
 import GamePage from "./pages/GamePage";
-import ResultsPage from "./pages/ResultsPage";
+import DrillPage from "./pages/DrillPage";
 import InsightsPage from "./pages/InsightsPage";
 
 export default function App() {
@@ -30,10 +30,10 @@ export default function App() {
             }
           />
           <Route
-            path="/results"
+            path="/drill/:id"
             element={
               <ProtectedRoute>
-                <ResultsPage />
+                <DrillPage />
               </ProtectedRoute>
             }
           />

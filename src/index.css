@@ -261,6 +261,33 @@
     caret-color: var(--accent);
     outline: none;
   }
+  .answer-wrong {
+    color: var(--slow-text);
+    border-color: var(--slow);
+  }
+
+  /* ── Practice calendar ───────────────────────────────────────────────── */
+  .calendar {
+    @apply grid w-max grid-flow-col gap-[3px];
+    grid-template-rows: 18px repeat(7, 13px);
+    grid-auto-columns: 13px;
+  }
+  .calendar-day {
+    @apply rounded-[3px];
+    background: var(--field);
+  }
+  .calendar-1 {
+    background: color-mix(in srgb, var(--line) 30%, var(--field));
+  }
+  .calendar-2 {
+    background: color-mix(in srgb, var(--line) 52%, var(--field));
+  }
+  .calendar-3 {
+    background: color-mix(in srgb, var(--line) 76%, var(--field));
+  }
+  .calendar-4 {
+    background: var(--line);
+  }
 
   /* ── Tables ──────────────────────────────────────────────────────────── */
   .data-table {

@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { Answer, DbProblemAttempt, Drill, GameSession } from "../types";
 import { DEFAULT_SETTINGS, PRESETS } from "./gameLogic";
 import {
+  bestPace,
   buildDrills,
   compareOperations,
   compareScore,
   currentStreak,
+  firstTryPct,
   setupKey,
   slowestRepeats,
   summarize,
@@ -224,5 +226,70 @@ describe("currentStreak", () => {
 
   it("ends after a missed day", () => {
     expect(currentStreak(drills, new Date(2026, 0, 5, 9))).toBe(0);
+  });
+});
+
+describe("mistakes", () => {
+  it("are read from the stored rows, and are unknown for older drills", () => {
+    const session = {
+      id: "s",
+      user_id: "u",
+      started_at: "2026-01-01T10:00:00Z",
+      duration_seconds: 120,
+      total_correct: 2,
+      total_attempted: 2,
+    };
+    const row = {
+      session_id: "s",
+      user_id: "u",
+      operation: "addition" as const,
+      operand1: 5,
+      operand2: 6,
+      correct_answer: 11,
+      time_taken_ms: 1500,
+    };
+    const [tracked] = buildDrills(
+      [{ ...session, settings: { ...DEFAULT_SETTINGS, missed: 1 } }],
+      [
+        { ...row, user_answer: 12, is_correct: false },
+        { ...row, user_answer: 11, is_correct: true },
+      ],
+    );
+    expect(tracked.missed).toBe(1);
+    expect(tracked.answers.map((a) => a.missedAs)).toEqual([12, undefined]);
+    expect(tracked.settings).toEqual(DEFAULT_SETTINGS);
+
+    const [older] = buildDrills(
+      [{ ...session, settings: DEFAULT_SETTINGS }],
+      [],
+    );
+    expect(older.missed).toBeUndefined();
+  });
+
+  it("only count drills that recorded them", () => {
+    expect(firstTryPct([drill()])).toBeNull();
+    expect(
+      firstTryPct([
+        drill(),
+        drill({ score: 30, missed: 3 }),
+        drill({ score: 10, missed: 1 }),
+      ]),
+    ).toBe(90);
+  });
+});
+
+describe("bestPace", () => {
+  it("gives the finishing time of each answer in the best drill", () => {
+    const run = (score: number, ...secs: number[]) =>
+      drill({ score, answers: secs.map((sec) => mult(2, 3, sec)) });
+    expect(bestPace([run(1, 9), run(3, 1, 2, 3), run(2, 4, 4)])).toEqual([
+      1, 3, 6,
+    ]);
+  });
+
+  it("skips drills whose order wasn't kept", () => {
+    expect(
+      bestPace([drill({ answers: [mult(2, 3, 1)], ordered: false })]),
+    ).toBe(null);
   });
 });

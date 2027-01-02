@@ -5,6 +5,7 @@ struct ZetamaxxApp: App {
     @State private var model = AppModel()
     // Dark unless chosen otherwise, like the website
     @AppStorage("lightMode") private var lightMode = false
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +15,9 @@ struct ZetamaxxApp: App {
                 .foregroundStyle(Color.ink)
                 .tint(.line)
                 .task { await model.followAccount() }
+                .onChange(of: phase) {
+                    if phase == .active { Task { await model.becomeActive() } }
+                }
         }
     }
 }

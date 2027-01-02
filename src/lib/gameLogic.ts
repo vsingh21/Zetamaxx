@@ -98,6 +98,12 @@ export const PRESETS: Preset[] = [
       },
     },
   },
+  {
+    id: "focus",
+    label: "Weak Spots",
+    description: "The default drill, with more of what you're slow at",
+    settings: { ...DEFAULT_SETTINGS, preset: "focus", focus: true },
+  },
 ];
 
 export const DURATIONS = [30, 60, 90, 120, 180, 300]; // seconds
@@ -124,6 +130,7 @@ export function resolvePreset(s: GameSettings): string {
   const match = PRESETS.find(
     (p) =>
       p.settings.duration === s.duration &&
+      !p.settings.focus === !s.focus &&
       OPERATIONS.every((op) => {
         const a = p.settings.operations[op];
         const b = s.operations[op];
@@ -139,7 +146,10 @@ export function resolvePreset(s: GameSettings): string {
   return match?.id ?? "custom";
 }
 
-function randInt(min: number, max: number): number {
+/** Ranges can be typed in either order. */
+function randInt(from: number, to: number): number {
+  const min = Math.min(from, to);
+  const max = Math.max(from, to);
   return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
@@ -151,18 +161,15 @@ export const OPERATION_SYMBOLS: Record<Operation, string> = {
 };
 
 export function generateProblem(settings: GameSettings): Problem {
-  const enabledOps = (
-    Object.entries(settings.operations) as [
-      Operation,
-      (typeof settings.operations)[Operation],
-    ][]
-  )
-    .filter(([, cfg]) => cfg.enabled)
-    .map(([op]) => op);
-
+  const enabledOps = OPERATIONS.filter((op) => settings.operations[op].enabled);
   if (enabledOps.length === 0) throw new Error("No operations enabled");
+  return problemFor(enabledOps[randInt(0, enabledOps.length - 1)], settings);
+}
 
-  const operation = enabledOps[Math.floor(Math.random() * enabledOps.length)];
+export function problemFor(
+  operation: Operation,
+  settings: GameSettings,
+): Problem {
   const cfg = settings.operations[operation];
 
   if (operation === "addition") {

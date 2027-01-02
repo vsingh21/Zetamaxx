@@ -13,6 +13,19 @@ export interface GameSettings {
   duration: number; // seconds
   preset: string; // preset id, or "custom"
   operations: Record<Operation, OperationConfig>;
+  focus?: boolean; // give more of the problems this person is slow at
+}
+
+/**
+ * Settings as a drill stores them. The count of answers that weren't right
+ * first time rides along, and is missing from drills that didn't record it.
+ */
+export type StoredSettings = GameSettings & { missed?: number };
+
+/** A custom drill the user has named and kept. */
+export interface SavedDrill {
+  name: string;
+  settings: GameSettings;
 }
 
 export interface Problem {
@@ -21,25 +34,6 @@ export interface Problem {
   operand2: number;
   answer: number;
   displayStr: string; // e.g. "12 + 34"
-}
-
-export interface ProblemAttempt {
-  operation: Operation;
-  operand1: number;
-  operand2: number;
-  correctAnswer: number;
-  userAnswer: number | null;
-  isCorrect: boolean;
-  timeTakenMs: number;
-}
-
-export interface GameResult {
-  settings: GameSettings;
-  attempts: ProblemAttempt[];
-  totalCorrect: number;
-  totalAttempted: number;
-  startedAt: string; // ISO
-  durationSeconds: number;
 }
 
 export interface Profile {
@@ -53,7 +47,7 @@ export interface GameSession {
   user_id: string;
   started_at: string;
   duration_seconds: number;
-  settings: GameSettings;
+  settings: StoredSettings;
   total_correct: number;
   total_attempted: number;
 }
@@ -66,8 +60,8 @@ export interface DbProblemAttempt {
   operand1: number;
   operand2: number;
   correct_answer: number;
-  user_answer: number | null;
-  is_correct: boolean;
+  user_answer: number | null; // the first full answer typed
+  is_correct: boolean; // whether that first answer was right
   time_taken_ms: number;
   created_at?: string; // when it was answered, so a drill can be replayed in order
 }
@@ -81,6 +75,7 @@ export interface Answer {
   operand2: number;
   answer: number;
   sec: number;
+  missedAs?: number; // what was typed first, if that was wrong
 }
 
 /** An answer placed on its drill's timeline. */
@@ -99,6 +94,14 @@ export interface Drill {
   answers: Answer[];
   /** False for older drills, which were saved without their answer order. */
   ordered: boolean;
+  /** Answers not right first time. Missing when a drill didn't record them. */
+  missed?: number;
+}
+
+/** A finished drill that hasn't reached the database yet. */
+export interface PendingDrill {
+  drill: Drill;
+  answerIds: string[]; // kept between tries, so a retry can't store rows twice
 }
 
 export interface TrendPoint {
@@ -133,6 +136,7 @@ export interface DrillSummary {
   previousAvg: number | null; // the five drills before those
   changePct: number | null;
   spread: number | null; // std dev of the last 10, per minute
+  firstTryPct: number | null; // right first time, in the last 10 that recorded it
   operations: OperationSummary[];
   byDay: Bucket[];
   byHour: Bucket[];
@@ -162,4 +166,22 @@ export interface DrillComparison {
   previousCount: number; // drills behind the usual score, up to 10
   usualScore: number;
   best: number;
+}
+
+/** A kind of problem that is slower than others like it. */
+export interface WeakSpot {
+  id: string;
+  label: string;
+  example: string;
+  count: number;
+  avgSec: number;
+  usualSec: number; // for all problems of this operation and size
+  missedPct: number | null;
+}
+
+export interface CalendarDay {
+  date: Date;
+  drills: number;
+  seconds: number;
+  future: boolean;
 }

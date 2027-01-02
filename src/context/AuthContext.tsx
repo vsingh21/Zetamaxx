@@ -12,6 +12,8 @@ import {
   signOut as sbSignOut,
   signUp as sbSignUp,
 } from "../lib/supabase";
+import { useDrills } from "../hooks/useDrills";
+import { usePreferences } from "../hooks/usePreferences";
 import type { Profile } from "../types";
 
 interface AuthContextValue {
@@ -66,6 +68,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     return () => subscription.unsubscribe();
+  }, []);
+
+  const userId = user?.id ?? null;
+  useEffect(() => {
+    useDrills.getState().open(userId);
+    usePreferences.getState().refresh();
+  }, [userId]);
+
+  useEffect(() => {
+    function onOnline() {
+      useDrills.getState().save();
+      useDrills.getState().refresh(); // does nothing if they loaded before
+    }
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
   }, []);
 
   async function handleSignIn(identifier: string, password: string) {

@@ -1,5 +1,5 @@
 import { createClient, FunctionsHttpError } from "@supabase/supabase-js";
-import type { DbProblemAttempt, GameResult, GameSession } from "../types";
+import type { DbProblemAttempt, GameSession, PendingDrill } from "../types";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
 const supabaseKey = import.meta.env
@@ -92,62 +92,69 @@ export async function signOut() {
 
 // ─── Game persistence ─────────────────────────────────────────────────────────
 
-function answerTimes(result: GameResult): string[] {
-  let ms = new Date(result.startedAt).getTime();
-  return result.attempts.map((a) => {
-    ms += a.timeTakenMs;
-    return new Date(ms).toISOString();
+/**
+ * Stores a finished drill. Safe to repeat after a failure: rows keep the same
+ * ids, and any that already arrived are skipped.
+ */
+export async function saveDrill(
+  { drill, answerIds }: PendingDrill,
+  userId: string,
+): Promise<void> {
+  const skip = { onConflict: "id", ignoreDuplicates: true };
+
+  const { error: sessionError } = await supabase.from("game_sessions").upsert(
+    {
+      id: drill.id,
+      user_id: userId,
+      started_at: drill.at.toISOString(),
+      duration_seconds: drill.duration,
+      // The only free-form column, so the count of misses goes here too
+      settings: { ...drill.settings, missed: drill.missed },
+      total_correct: drill.score,
+      total_attempted: drill.score,
+    },
+    skip,
+  );
+  if (sessionError) throw sessionError;
+  if (drill.answers.length === 0) return;
+
+  // Each answer is stamped with when it was given. Left to the database, every
+  // row in the insert would share one timestamp and their order would be lost.
+  let ms = drill.at.getTime();
+  const rows: DbProblemAttempt[] = drill.answers.map((a, i) => {
+    const taken = Math.round(a.sec * 1000);
+    ms += taken;
+    return {
+      id: answerIds[i],
+      created_at: new Date(ms).toISOString(),
+      session_id: drill.id,
+      user_id: userId,
+      operation: a.operation,
+      operand1: a.operand1,
+      operand2: a.operand2,
+      correct_answer: a.answer,
+      user_answer: a.missedAs ?? a.answer,
+      is_correct: a.missedAs === undefined,
+      time_taken_ms: taken,
+    };
   });
+  const { error } = await supabase.from("problem_attempts").upsert(rows, skip);
+  if (error) throw error;
 }
 
-export async function saveGameResult(result: GameResult, userId: string) {
-  // 1. Insert session
-  const { data: session, error: sessionError } = await supabase
-    .from("game_sessions")
-    .insert({
-      user_id: userId,
-      started_at: result.startedAt,
-      duration_seconds: result.durationSeconds,
-      settings: result.settings,
-      total_correct: result.totalCorrect,
-      total_attempted: result.totalAttempted,
-    })
-    .select("id")
-    .single();
+// ─── Preferences ──────────────────────────────────────────────────────────────
 
-  if (sessionError || !session) {
-    console.error("Failed to save session:", sessionError);
-    return { error: sessionError };
-  }
+/** Metadata on the account, which the website and the iOS app both read. */
+export async function fetchMetadata(): Promise<Record<string, unknown>> {
+  const { data, error } = await supabase.auth.getUser();
+  if (error) throw error;
+  return data.user.user_metadata;
+}
 
-  // 2. Bulk insert problem attempts, each stamped with when it was answered.
-  // Left to the database, every row in the insert would share one timestamp
-  // and the order of the drill would be lost.
-  const answeredAt = answerTimes(result);
-  const attempts: DbProblemAttempt[] = result.attempts.map((a, i) => ({
-    created_at: answeredAt[i],
-    session_id: session.id,
-    user_id: userId,
-    operation: a.operation,
-    operand1: a.operand1,
-    operand2: a.operand2,
-    correct_answer: a.correctAnswer,
-    user_answer: a.userAnswer,
-    is_correct: a.isCorrect,
-    time_taken_ms: a.timeTakenMs,
-  }));
-
-  if (attempts.length > 0) {
-    const { error: attemptsError } = await supabase
-      .from("problem_attempts")
-      .insert(attempts);
-
-    if (attemptsError) {
-      console.error("Failed to save attempts:", attemptsError);
-    }
-  }
-
-  return { sessionId: session.id, error: null };
+/** Changes only the keys given. */
+export async function updateMetadata(data: Record<string, unknown>) {
+  const { error } = await supabase.auth.updateUser({ data });
+  if (error) throw error;
 }
 
 // ─── Insights queries ─────────────────────────────────────────────────────────
@@ -187,18 +194,15 @@ export function fetchSessions(userId: string): Promise<GameSession[]> {
   );
 }
 
-/** Answers in the order they were given, for some drills or for all of them. */
-export async function fetchAttempts(
-  userId: string,
-  sessionIds?: string[],
-): Promise<DbProblemAttempt[]> {
-  if (sessionIds?.length === 0) return [];
-  return fetchPages<DbProblemAttempt>((from, to) => {
-    let query = supabase
+/** Every answer, in the order they were given. */
+export function fetchAttempts(userId: string): Promise<DbProblemAttempt[]> {
+  return fetchPages<DbProblemAttempt>((from, to) =>
+    supabase
       .from("problem_attempts")
       .select("*")
-      .eq("user_id", userId);
-    if (sessionIds) query = query.in("session_id", sessionIds);
-    return query.order("created_at").order("id").range(from, to);
-  });
+      .eq("user_id", userId)
+      .order("created_at")
+      .order("id")
+      .range(from, to),
+  );
 }

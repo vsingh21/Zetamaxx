@@ -3,8 +3,12 @@ import SwiftUI
 
 struct InsightsView: View {
     @Environment(AppModel.self) private var model
-    /// Preset id, "all", or nil to follow whatever was played last.
+    /// Preset id, a saved drill's setup, "all", or nil to follow whatever was
+    /// played last.
     @State private var chosen: String?
+    @State private var opened: Drill?
+    @State private var game: DrillGame?
+    @State private var showAll = false
 
     var body: some View {
         ScrollView {
@@ -30,16 +34,22 @@ struct InsightsView: View {
         }
         .background(Color.page)
         .refreshable { await model.load() }
+        .sheet(item: $opened) { PastDrillView(drill: $0) }
+        .fullScreenCover(item: $game) { DrillView(game: $0) }
     }
 
     @ViewBuilder
     private func content(preset: String) -> some View {
         let all = preset == "all"
-        let drills = all ? model.drills : model.drills.filter { $0.preset == preset }
+        let drills =
+            all ? model.drills : model.drills.filter { $0.preset == preset || $0.setup == preset }
         if let summary = DrillSummary(drills, mixed: all) {
             VStack(alignment: .leading, spacing: 14) {
                 picker(preset)
                 Overview(summary: summary, streak: currentStreak(model.drills))
+            }
+            section("Practice") {
+                PracticeCalendar(drills: model.drills, goal: model.preferences.goal)
             }
             if summary.drills.count > 1 {
                 section(summary.perMinute ? "Score per minute" : "Score") {
@@ -48,6 +58,16 @@ struct InsightsView: View {
             }
             if !summary.operations.isEmpty {
                 section("Seconds per answer") { OperationTrends(operations: summary.operations) }
+            }
+        }
+        let spots = weakSpots(model.drills)
+        if !spots.isEmpty {
+            section(
+                "Weak spots", note: "Slower than your usual for problems of the same kind and size."
+            ) {
+                WeakSpots(spots: spots) {
+                    game = DrillGame(settings: Preset.focus.settings, drills: model.drills)
+                }
             }
         }
         let table = timesTable(model.drills)
@@ -62,15 +82,57 @@ struct InsightsView: View {
                 SlowestRepeats(problems: slowest)
             }
         }
+        section("Recent drills") { recent(drills, named: all || preset == "custom") }
+    }
+
+    private func recent(_ drills: [Drill], named: Bool) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(drills.suffix(showAll ? drills.count : 8).reversed()) { drill in
+                Button {
+                    opened = drill
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(drill.at.formatted(.dateTime.month().day().hour().minute()))
+                            if named {
+                                Text(model.preferences.name(for: drill.settings))
+                                    .font(.footnote).foregroundStyle(Color.muted)
+                            }
+                        }
+                        Spacer()
+                        Text("\(drill.score)").fontWeight(.semibold).monospacedDigit()
+                        Image(systemName: "chevron.right")
+                            .font(.caption).foregroundStyle(Color.muted)
+                    }
+                    .frame(minHeight: 48)
+                    .contentShape(.rect)
+                    .overlay(alignment: .bottom) { Color.rule.frame(height: 1) }
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+            }
+            if !showAll, drills.count > 8 {
+                Button("Show all \(drills.count)") { showAll = true }.buttonStyle(LinkButton())
+            }
+        }
     }
 
     private func picker(_ preset: String) -> some View {
         let played = Set(model.drills.map(\.preset))
         let known = Preset.all.filter { played.contains($0.id) }
-        return Picker("Preset", selection: Binding(get: { preset }, set: { chosen = $0 })) {
+        return Picker("Preset", selection: Binding(get: { preset }, set: {
+            chosen = $0
+            showAll = false
+        })) {
             ForEach(known) { Text($0.label).tag($0.id) }
+            ForEach(
+                model.preferences.saved.filter { !model.drills(like: $0.settings).isEmpty },
+                id: \.setup
+            ) {
+                Text($0.name).tag($0.setup)
+            }
             ForEach(played.subtracting(known.map(\.id)).sorted(), id: \.self) {
-                Text(Preset.label(for: $0)).tag($0)
+                Text($0 == "custom" ? "All custom drills" : Preset.label(for: $0)).tag($0)
             }
             Text("All presets").tag("all")
         }
@@ -123,7 +185,80 @@ private struct Overview: View {
                 Figure(value: summary.problems.formatted(), label: "problems", size: 26)
                 Spacer()
                 Figure(value: "\(streak)", label: "day streak", size: 26)
+                if let pct = summary.firstTryPct {
+                    Spacer()
+                    Figure(value: "\(pct)%", label: "first time", size: 26)
+                }
             }
+        }
+    }
+}
+
+/// The last few months of practice, one square a day, shaded against the goal.
+private struct PracticeCalendar: View {
+    let drills: [Drill]
+    let goal: Int
+
+    var body: some View {
+        let weeks = practiceCalendar(drills, weeks: 20)
+        let active = weeks.joined().count { $0.drills > 0 }
+        let longest = longestStreak(drills)
+        let summary =
+            "You practiced on \(active) \(active == 1 ? "day" : "days") in the last 20 weeks. "
+            + "Your longest run is \(longest) \(longest == 1 ? "day" : "days")."
+
+        VStack(alignment: .leading, spacing: 12) {
+            Text(summary).font(.subheadline).foregroundStyle(Color.muted)
+            HStack(spacing: 3) {
+                ForEach(weeks.indices, id: \.self) { week in
+                    VStack(spacing: 3) {
+                        ForEach(weeks[week]) { day in
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(Color.line.opacity(shade(day)))
+                                .background(
+                                    day.isFuture ? .clear : Color.field, in: .rect(cornerRadius: 3))
+                                .aspectRatio(1, contentMode: .fit)
+                        }
+                    }
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func shade(_ day: CalendarDay) -> Double {
+        [0, 0.3, 0.52, 0.76, 1][activityLevel(seconds: day.seconds, goal: goal)]
+    }
+}
+
+/// The kinds of problem that cost the most time, and a drill that targets them.
+private struct WeakSpots: View {
+    let spots: [WeakSpot]
+    let onPractice: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(spots) { spot in
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(spot.label).fontWeight(.semibold)
+                        Text(
+                            "Like \(spot.example)"
+                                + (spot.missedPct.map { ", \($0)% missed first time" } ?? "")
+                        )
+                        .font(.footnote).foregroundStyle(Color.muted)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("\(spot.avgSec.text1) s")
+                        Text("usually \(spot.usualSec.text1) s")
+                            .font(.footnote).foregroundStyle(Color.muted)
+                    }
+                    .monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
+            }
+            Button("Practice these", action: onPractice).buttonStyle(PrimaryButton())
         }
     }
 }
