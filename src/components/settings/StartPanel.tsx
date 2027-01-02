@@ -1,8 +1,17 @@
 import type { Drill, GameSettings } from "../../types";
 import { formatDuration } from "../../lib/format";
 import { OPERATIONS, operationSymbols, presetLabel } from "../../lib/gameLogic";
-import { setupKey, summarize, trend, scoreOf } from "../../lib/insights";
+import {
+  drillsLike,
+  scoreOf,
+  setupKey,
+  summarize,
+  trend,
+} from "../../lib/insights";
+import { withoutDrill } from "../../lib/savedDrills";
+import { usePreferences } from "../../hooks/usePreferences";
 import TrendChart from "../charts/TrendChart";
+import SaveDrill from "./SaveDrill";
 
 interface Props {
   settings: GameSettings;
@@ -19,20 +28,37 @@ export default function StartPanel({
   onStart,
   onUndo,
 }: Props) {
+  const { saved, changeSaved, failed } = usePreferences();
   const custom = settings.preset === "custom";
+  const key = setupKey(settings, settings.duration);
+  const mine = saved.find(
+    (s) => setupKey(s.settings, s.settings.duration) === key,
+  );
   const canStart = OPERATIONS.some((op) => settings.operations[op].enabled);
   const summary =
     drills &&
-    summarize(custom ? sameSetup(drills, settings) : drills, settings.preset);
+    summarize(custom ? drillsLike(drills, settings) : drills, settings.preset);
 
   return (
     <section aria-label="Selected drill" className="flex flex-col">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="!text-[32px]">{presetLabel(settings.preset)}</h2>
-        {custom && (
-          <button type="button" className="btn-link !py-0" onClick={onUndo}>
-            Undo changes
+        <h2 className="min-w-0 break-words !text-[32px]">
+          {mine?.name ?? presetLabel(settings.preset)}
+        </h2>
+        {mine ? (
+          <button
+            type="button"
+            className="btn-link !py-0"
+            onClick={() => changeSaved((list) => withoutDrill(list, mine))}
+          >
+            Delete
           </button>
+        ) : (
+          custom && (
+            <button type="button" className="btn-link !py-0" onClick={onUndo}>
+              Undo changes
+            </button>
+          )
         )}
       </div>
       <p className="text-muted">
@@ -42,6 +68,7 @@ export default function StartPanel({
             <span className="tracking-[0.1em]">
               {operationSymbols(settings)}
             </span>
+            {settings.focus && ", with more of what you're slow at"}
           </>
         ) : (
           "Pick at least one kind of problem."
@@ -82,6 +109,17 @@ export default function StartPanel({
         )}
       </div>
 
+      {custom && canStart && !mine && (
+        <div className="mb-3">
+          {/* A new key clears the name when the drill changes */}
+          <SaveDrill key={key} settings={settings} />
+        </div>
+      )}
+      {failed && (
+        <p role="alert" className="mb-3 text-sm text-slow-text">
+          That change couldn't be saved. Check your connection and try again.
+        </p>
+      )}
       <button
         type="button"
         className="btn-primary w-full"
@@ -93,11 +131,6 @@ export default function StartPanel({
     </section>
   );
 }
-
-const sameSetup = (drills: Drill[], settings: GameSettings) => {
-  const key = setupKey(settings, settings.duration);
-  return drills.filter((d) => setupKey(d.settings, d.duration) === key);
-};
 
 function Figure({ value, label }: { value: string; label: string }) {
   return (

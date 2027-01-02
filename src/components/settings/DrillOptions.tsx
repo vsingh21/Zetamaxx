@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { GameSettings, Operation, OperationConfig } from "../../types";
-import { useGraph } from "../../hooks/useGraph";
+import { useGraph, usePace } from "../../hooks/useDisplay";
 import { formatShortDuration } from "../../lib/format";
 import {
   DURATIONS,
@@ -25,6 +25,7 @@ interface Props {
 export default function DrillOptions({ settings, onChange }: Props) {
   const { operations } = settings;
   const graph = useGraph();
+  const pace = usePace();
   const activePairs = PAIRS.filter((pair) =>
     pair.some((op) => operations[op].enabled),
   );
@@ -101,19 +102,61 @@ export default function DrillOptions({ settings, onChange }: Props) {
         </Option>
       )}
 
-      <Option label="Graph">
-        <button
-          type="button"
-          role="switch"
-          className="switch"
-          aria-checked={graph.shown}
-          onClick={graph.toggle}
-        >
-          <i />
-          Show it while I play
-        </button>
+      <Option label="Mix">
+        <div role="group" aria-label="Mix" className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={!settings.focus}
+            onClick={() => onChange({ focus: undefined })}
+          >
+            Random
+          </button>
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={!!settings.focus}
+            onClick={() => onChange({ focus: true })}
+          >
+            More of my weak spots
+          </button>
+        </div>
+      </Option>
+
+      <Option label="Show">
+        <div className="flex flex-wrap gap-x-6 gap-y-2">
+          <Switch on={graph.shown} onToggle={graph.toggle}>
+            Answer graph
+          </Switch>
+          <Switch on={pace.shown} onToggle={pace.toggle}>
+            Pace against my best
+          </Switch>
+        </div>
       </Option>
     </div>
+  );
+}
+
+function Switch({
+  on,
+  onToggle,
+  children,
+}: {
+  on: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      className="switch"
+      aria-checked={on}
+      onClick={onToggle}
+    >
+      <i />
+      {children}
+    </button>
   );
 }
 

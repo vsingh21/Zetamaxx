@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { GameSettings, ProblemAttempt } from "../../types";
-import { generateProblem } from "../../lib/gameLogic";
-import { timeline, toAnswers } from "../../lib/insights";
+import type { Answer, GameSettings } from "../../types";
+import { bestPace, drillsLike, timeline } from "../../lib/insights";
+import { problemSource } from "../../lib/skills";
+import { useGraph, usePace } from "../../hooks/useDisplay";
+import { useDrills } from "../../hooks/useDrills";
 import { useGameStore } from "../../hooks/useGameStore";
-import { useGraph } from "../../hooks/useGraph";
 import SplitStrip from "../charts/SplitStrip";
 
 export default function GameScreen() {
@@ -28,19 +29,28 @@ interface DrillProps {
 
 function Drill({ settings, onRestart }: DrillProps) {
   const navigate = useNavigate();
-  const setLastResult = useGameStore((s) => s.setLastResult);
   const { duration } = settings;
   const { shown: graphShown, toggle: toggleGraph } = useGraph();
+  const paceShown = usePace((s) => s.shown);
 
-  const [problem, setProblem] = useState(() => generateProblem(settings));
-  const [attempts, setAttempts] = useState<ProblemAttempt[]>([]);
+  // Worked out once, from the drills before this one
+  const [nextProblem] = useState(() =>
+    problemSource(settings, useDrills.getState().drills),
+  );
+  const [pace] = useState(() =>
+    bestPace(drillsLike(useDrills.getState().drills, settings)),
+  );
+
+  const [problem, setProblem] = useState(nextProblem);
+  const [answers, setAnswers] = useState<Answer[]>([]);
   const [input, setInput] = useState("");
+  const [missedAs, setMissedAs] = useState<number>(); // on this problem
   const [elapsed, setElapsed] = useState(0); // seconds
 
   const inputRef = useRef<HTMLInputElement>(null);
   const startedAt = useRef(0);
   const problemShownAt = useRef(0);
-  const attemptsRef = useRef<ProblemAttempt[]>([]); // current, for the timer
+  const answersRef = useRef<Answer[]>([]); // current, for the timer
 
   // The clock reads real time on every tick, so a throttled background tab or
   // a slow frame can't stretch the drill.
@@ -56,15 +66,18 @@ function Drill({ settings, onRestart }: DrillProps) {
         return;
       }
       clearInterval(timer);
-      setLastResult({
-        settings,
-        attempts: attemptsRef.current,
-        startedAt: new Date(startedAt.current).toISOString(),
-      });
-      navigate("/results");
+      if (answersRef.current.length === 0) {
+        navigate("/home", { replace: true });
+        return;
+      }
+      const id = useDrills
+        .getState()
+        .finish(settings, new Date(startedAt.current), answersRef.current);
+      // Going back from the result leads to the drill setup, not a new drill
+      navigate(`/drill/${id}`, { replace: true });
     }, 100);
     return () => clearInterval(timer);
-  }, [duration, navigate, setLastResult, settings]);
+  }, [duration, navigate, settings]);
 
   // S restarts and G toggles the graph, even while the answer field has focus
   useEffect(() => {
@@ -82,33 +95,38 @@ function Drill({ settings, onRestart }: DrillProps) {
   function handleChange(raw: string) {
     // Digits only, except a leading minus
     const value = raw.replace(/[^0-9-]/g, "").replace(/(?!^)-/g, "");
-    if (parseInt(value, 10) !== problem.answer) {
+    const typed = parseInt(value, 10);
+    if (typed !== problem.answer) {
       setInput(value);
+      // As long as the answer but not it. Only the first try counts.
+      if (missedAs === undefined && isFullLength(value, problem.answer))
+        setMissedAs(typed);
       return;
     }
 
     const now = Date.now();
     if (now - startedAt.current >= duration * 1000) return; // time's up
-    attemptsRef.current = [
-      ...attemptsRef.current,
+    answersRef.current = [
+      ...answersRef.current,
       {
         operation: problem.operation,
         operand1: problem.operand1,
         operand2: problem.operand2,
-        correctAnswer: problem.answer,
-        userAnswer: problem.answer,
-        isCorrect: true,
-        timeTakenMs: now - problemShownAt.current,
+        answer: problem.answer,
+        sec: (now - problemShownAt.current) / 1000,
+        ...(missedAs !== undefined && { missedAs }),
       },
     ];
     problemShownAt.current = now;
-    setAttempts(attemptsRef.current);
-    setProblem(generateProblem(settings));
+    setAnswers(answersRef.current);
+    setProblem(nextProblem());
+    setMissedAs(undefined);
     setInput("");
   }
 
   const left = Math.ceil(duration - elapsed);
   const nearlyDone = left <= duration * 0.15;
+  const wrong = isFullLength(input, problem.answer);
 
   return (
     <main
@@ -122,9 +140,16 @@ function Drill({ settings, onRestart }: DrillProps) {
           className={nearlyDone ? "text-slow-text" : ""}
         />
         <Figure
-          value={attempts.length}
+          value={answers.length}
           label="correct"
           className="text-right"
+          note={
+            pace && paceShown
+              ? describePace(
+                  answers.length - pace.filter((t) => t <= elapsed).length,
+                )
+              : undefined
+          }
         />
       </div>
 
@@ -142,7 +167,8 @@ function Drill({ settings, onRestart }: DrillProps) {
           inputMode="numeric"
           autoComplete="off"
           aria-label="Your answer"
-          className="answer-input"
+          className={`answer-input ${wrong ? "answer-wrong" : ""}`}
+          aria-invalid={wrong}
           value={input}
           onChange={(e) => handleChange(e.target.value)}
         />
@@ -153,7 +179,7 @@ function Drill({ settings, onRestart }: DrillProps) {
         <div className="h-[100px]">
           {graphShown && (
             <SplitStrip
-              answers={timeline(toAnswers(attempts))}
+              answers={timeline(answers)}
               duration={duration}
               height={100}
               now={elapsed}
@@ -180,14 +206,25 @@ function Drill({ settings, onRestart }: DrillProps) {
   );
 }
 
+const isFullLength = (typed: string, answer: number) =>
+  typed.replace("-", "").length >= String(answer).length;
+
+/** How many more answers than your best drill had by now. */
+function describePace(ahead: number): string {
+  if (ahead === 0) return "level with your best";
+  return `${Math.abs(ahead)} ${ahead > 0 ? "ahead of" : "behind"} your best`;
+}
+
 function Figure({
   value,
   label,
   className,
+  note,
 }: {
   value: number;
   label: string;
   className: string;
+  note?: string;
 }) {
   return (
     <div className={className}>
@@ -195,6 +232,7 @@ function Figure({
         {value}
       </b>
       <small className="text-muted">{label}</small>
+      {note && <small className="block tabular-nums">{note}</small>}
     </div>
   );
 }

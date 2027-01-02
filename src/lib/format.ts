@@ -26,3 +26,7 @@ export function formatDuration(seconds: number): string {
 /** "30 s", "90 s", "2 min" */
 export const formatShortDuration = (seconds: number) =>
   seconds < 60 || seconds % 60 !== 0 ? `${seconds} s` : `${seconds / 60} min`;
+
+/** "3", or "2.5" when it isn't a whole number of minutes */
+export const formatMinutes = (seconds: number) =>
+  String(Math.round(seconds / 6) / 10);

@@ -30,12 +30,16 @@ struct GameSettings: Codable, Hashable, Sendable {
     var duration: Int  // seconds
     var preset: String  // preset id, or "custom"
     var operations: [MathOperation: OperationConfig]
+    /// Gives more of the problems this person is slow at. Nil is the same as false.
+    var focus: Bool?
 
     static let durations = [30, 60, 90, 120, 180, 300]
 
     var enabled: [MathOperation] {
         MathOperation.allCases.filter { operations[$0]?.enabled == true }
     }
+
+    var isFocused: Bool { focus == true }
 
     var symbols: String { enabled.map(\.symbol).joined(separator: " ") }
 
@@ -44,6 +48,7 @@ struct GameSettings: Codable, Hashable, Sendable {
         preset =
             Preset.all.first {
                 $0.settings.duration == duration && $0.settings.operations == operations
+                    && $0.settings.isFocused == isFocused
             }?.id ?? "custom"
     }
 }
@@ -58,7 +63,8 @@ struct Preset: Identifiable, Sendable {
     private init(
         _ id: String, _ label: String, seconds: Int,
         sums: (ClosedRange<Int>, ClosedRange<Int>), sumsOn: Bool = true,
-        products: (ClosedRange<Int>, ClosedRange<Int>), productsOn: Bool = true
+        products: (ClosedRange<Int>, ClosedRange<Int>), productsOn: Bool = true,
+        focus: Bool? = nil
     ) {
         func config(_ r: (ClosedRange<Int>, ClosedRange<Int>), _ on: Bool) -> OperationConfig {
             OperationConfig(
@@ -73,7 +79,8 @@ struct Preset: Identifiable, Sendable {
                 .addition: config(sums, sumsOn), .subtraction: config(sums, sumsOn),
                 .multiplication: config(products, productsOn),
                 .division: config(products, productsOn),
-            ])
+            ],
+            focus: focus)
     }
 
     static let all = [
@@ -86,14 +93,20 @@ struct Preset: Identifiable, Sendable {
             "times_tables", "Tables Drill", seconds: 120, sums: (2...12, 2...12), sumsOn: false,
             products: (2...12, 2...12)),
         Preset("speed", "Blitz", seconds: 30, sums: (2...50, 2...50), products: (2...12, 2...12)),
+        focus,
     ]
+
+    /// The default drill, with more of what you're slow at.
+    static let focus = Preset(
+        "focus", "Weak Spots", seconds: 120, sums: (2...100, 2...100), products: (2...12, 2...100),
+        focus: true)
 
     static func label(for id: String) -> String {
         all.first { $0.id == id }?.label ?? "Custom"
     }
 }
 
-struct Problem: Hashable, Sendable {
+struct Problem: Codable, Hashable, Sendable {
     let operation: MathOperation
     let operand1: Int
     let operand2: Int
@@ -103,9 +116,11 @@ struct Problem: Hashable, Sendable {
 
     /// Nil when every operation is off.
     static func random(for settings: GameSettings) -> Problem? {
-        guard let op = settings.enabled.randomElement(), let c = settings.operations[op] else {
-            return nil
-        }
+        settings.enabled.randomElement().flatMap { random($0, for: settings) }
+    }
+
+    static func random(_ op: MathOperation, for settings: GameSettings) -> Problem? {
+        guard let c = settings.operations[op] else { return nil }
         // Ranges can be typed in either order
         let a = Int.random(in: min(c.min1, c.max1)...max(c.min1, c.max1))
         let b = Int.random(in: min(c.min2, c.max2)...max(c.min2, c.max2))
@@ -119,14 +134,16 @@ struct Problem: Hashable, Sendable {
 }
 
 /// One solved problem and how long it took.
-struct Answer: Hashable, Sendable {
+struct Answer: Codable, Hashable, Sendable {
     let problem: Problem
     let ms: Int
+    /// What was typed first, if that was wrong.
+    var missedAs: Int?
 
     var sec: Double { Double(ms) / 1000 }
 }
 
-struct Drill: Identifiable, Sendable {
+struct Drill: Codable, Identifiable, Sendable {
     let id: UUID
     let at: Date
     let settings: GameSettings?
@@ -135,17 +152,20 @@ struct Drill: Identifiable, Sendable {
     let answers: [Answer]
     /// False for older drills, which were saved without their answer order.
     var ordered = true
+    /// Answers not right first time. Nil for drills that didn't record them.
+    var missed: Int?
 
     var preset: String { settings?.preset ?? "custom" }
     var perMinute: Double { duration > 0 ? Double(score) / Double(duration) * 60 : 0 }
 
-    /// Equal for drills with the same length, operations and number ranges.
+    /// Equal for drills with the same length, operations, number ranges and mix.
     var setup: String { Self.setup(settings, duration) }
 
     static func setup(_ settings: GameSettings?, _ duration: Int) -> String {
         let ops = (settings?.enabled ?? []).compactMap { op in
             settings?.operations[op].map { "\(op):\($0.min1)-\($0.max1),\($0.min2)-\($0.max2)" }
         }
-        return "\(duration)|" + ops.joined(separator: "|")
+        return (["\(duration)"] + ops + (settings?.isFocused == true ? ["focus"] : []))
+            .joined(separator: "|")
     }
 }

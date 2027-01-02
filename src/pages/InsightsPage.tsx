@@ -1,56 +1,39 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import ColumnChart from "../components/charts/ColumnChart";
 import OperationTrend from "../components/charts/OperationTrend";
 import TimesTable from "../components/charts/TimesTable";
 import TrendChart from "../components/charts/TrendChart";
 import Navbar from "../components/common/Navbar";
+import Activity from "../components/insights/Activity";
 import Overview from "../components/insights/Overview";
 import RecentDrills from "../components/insights/RecentDrills";
 import SlowestRepeats from "../components/insights/SlowestRepeats";
-import { useAuth } from "../context/AuthContext";
+import WeakSpots from "../components/insights/WeakSpots";
+import { useDrills } from "../hooks/useDrills";
+import { usePreferences } from "../hooks/usePreferences";
 import { OPERATION_SYMBOLS, PRESETS, operationLabel } from "../lib/gameLogic";
 import {
-  buildDrills,
   currentStreak,
+  drillsLike,
   rolling5,
   scoreOf,
+  setupKey,
   summarize,
   timesTable,
   trend,
 } from "../lib/insights";
-import { fetchAttempts, fetchSessions } from "../lib/supabase";
-import type { Bucket, Drill } from "../types";
+import type { Bucket, Drill, SavedDrill } from "../types";
 
 export default function InsightsPage() {
-  const userId = useAuth().user?.id;
-  const [drills, setDrills] = useState<Drill[] | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    if (!userId) return;
-    let current = true;
-    async function load(id: string) {
-      const [sessions, attempts] = await Promise.all([
-        fetchSessions(id),
-        fetchAttempts(id),
-      ]);
-      if (current) setDrills(buildDrills(sessions, attempts));
-    }
-    load(userId).catch((error) => {
-      console.error("Failed to load insights:", error);
-      if (current) setFailed(true);
-    });
-    return () => {
-      current = false;
-    };
-  }, [userId]);
+  const { drills, status } = useDrills();
+  const failed = status === "failed";
 
   return (
     <>
       <Navbar />
       <main className="page">
-        {drills && drills.length > 0 ? (
+        {drills.length > 0 && (status === "ready" || failed) ? (
           <Insights drills={drills} />
         ) : (
           <>
@@ -60,7 +43,7 @@ export default function InsightsPage() {
                 Your drills couldn't be loaded. Check your connection and
                 refresh the page.
               </p>
-            ) : drills ? (
+            ) : status === "ready" ? (
               <p className="text-muted">
                 Finish a drill and your progress will show up here.{" "}
                 <Link to="/home" className="btn-link btn-link-strong">
@@ -81,7 +64,16 @@ function Insights({ drills }: { drills: Drill[] }) {
   // Open on whatever was played last
   const [preset, setPreset] = useState(drills[drills.length - 1].preset);
   const [now] = useState(() => new Date());
-  const summary = useMemo(() => summarize(drills, preset), [drills, preset]);
+  const saved = usePreferences((s) => s.saved);
+  // A saved drill is listed by name, apart from other custom drills
+  const mine = saved.find((s) => savedKey(s) === preset);
+  const summary = useMemo(
+    () =>
+      mine
+        ? summarize(drillsLike(drills, mine.settings), mine.settings.preset)
+        : (summarize(drills, preset) ?? summarize(drills, "all")),
+    [drills, mine, preset],
+  );
   const cells = useMemo(() => timesTable(drills), [drills]);
   if (!summary) return null;
 
@@ -107,12 +99,22 @@ function Insights({ drills }: { drills: Drill[] }) {
               {p.label}
             </option>
           ))}
-          {played.has("custom") && <option value="custom">Custom</option>}
+          {saved
+            .filter((s) => drillsLike(drills, s.settings).length > 0)
+            .map((s) => (
+              <option key={savedKey(s)} value={savedKey(s)}>
+                {s.name}
+              </option>
+            ))}
+          {played.has("custom") && (
+            <option value="custom">All custom drills</option>
+          )}
           <option value="all">All presets</option>
         </select>
       </section>
 
       <Overview summary={summary} streak={currentStreak(drills, now)} />
+      <Activity drills={drills} now={now} />
 
       <section>
         <h2 className="mb-3">
@@ -170,9 +172,10 @@ function Insights({ drills }: { drills: Drill[] }) {
       <div className="-mb-4 border-t border-rule pt-8">
         <h2 className="!text-[32px] sm:!text-[36px]">Facts to practice</h2>
         <p className="text-muted">
-          These two use every drill you have done, whatever the preset.
+          These use every kind of drill you have done, whatever the preset.
         </p>
       </div>
+      <WeakSpots drills={drills} />
       <div className="grid gap-x-16 gap-y-11 min-[901px]:grid-cols-2">
         <section className="min-w-0">
           <h2 className="mb-2">Times tables, average seconds</h2>
@@ -184,10 +187,19 @@ function Insights({ drills }: { drills: Drill[] }) {
         <SlowestRepeats drills={drills} />
       </div>
 
-      <RecentDrills drills={summary.drills} showPreset={preset === "all"} />
+      <RecentDrills
+        // Starts short again when the preset changes
+        key={preset}
+        drills={summary.drills}
+        showPreset={preset === "all" || preset === "custom"}
+      />
     </>
   );
 }
+
+/** Tells a saved drill apart from a preset id, and from others of its name. */
+const savedKey = (s: SavedDrill) =>
+  `saved:${setupKey(s.settings, s.settings.duration)}`;
 
 /** Starts the day at 6am, or at the first drill if it was before that. */
 function wakingHours(hours: Bucket[]): Bucket[] {

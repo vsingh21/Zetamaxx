@@ -77,6 +77,7 @@ enum Backend {
         let duration_seconds: Int
         let total_correct: Int
         let settings: GameSettings?
+        let missed: Int?
 
         enum CodingKeys: CodingKey {
             case id, started_at, duration_seconds, total_correct, settings
@@ -90,6 +91,21 @@ enum Backend {
             total_correct = try c.decode(Int.self, forKey: .total_correct)
             // One drill with unreadable settings shouldn't hide all the others
             settings = try? c.decode(GameSettings.self, forKey: .settings)
+            missed = (try? c.decode(Misses.self, forKey: .settings))?.missed
+        }
+    }
+
+    /// The count of answers not right first time. It is stored among the
+    /// settings, the only free-form column, and is missing from older drills.
+    private struct Misses: Codable { let missed: Int? }
+
+    struct StoredSettings: Encodable {
+        let settings: GameSettings
+        let missed: Int?
+
+        func encode(to encoder: Encoder) throws {
+            try settings.encode(to: encoder)
+            try Misses(missed: missed).encode(to: encoder)
         }
     }
 
@@ -101,8 +117,8 @@ enum Backend {
         var operand1: Int
         var operand2: Int
         var correct_answer: Int
-        var user_answer: Int?
-        var is_correct: Bool
+        var user_answer: Int?  // the first full answer typed
+        var is_correct: Bool  // whether that first answer was right
         var time_taken_ms: Int
         var created_at: String  // when it was answered, so a drill can be replayed in order
     }
@@ -127,9 +143,10 @@ enum Backend {
                         problem: Problem(
                             operation: $0.operation, operand1: $0.operand1,
                             operand2: $0.operand2, answer: $0.correct_answer),
-                        ms: $0.time_taken_ms)
+                        ms: $0.time_taken_ms, missedAs: $0.is_correct ? nil : $0.user_answer)
                 },
-                ordered: rows.count < 2 || rows.first?.created_at != rows.last?.created_at)
+                ordered: rows.count < 2 || rows.first?.created_at != rows.last?.created_at,
+                missed: s.missed)
         }
         .sorted { $0.at < $1.at }
     }
@@ -154,38 +171,61 @@ enum Backend {
 
     /// Safe to repeat after a failure: rows keep the same ids, and any that
     /// already arrived are skipped.
-    static func save(_ result: DrillResult, user: UUID) async throws {
+    static func save(_ finished: FinishedDrill, user: UUID) async throws {
         struct SessionInsert: Encodable {
             let id: UUID
             let user_id: UUID
             let started_at: String
             let duration_seconds: Int
-            let settings: GameSettings
+            let settings: StoredSettings
             let total_correct: Int
             let total_attempted: Int
         }
-        let drill = result.drill
+        let drill = finished.drill
         try await client.from("game_sessions").upsert(
             SessionInsert(
                 id: drill.id, user_id: user, started_at: timestamp(drill.at),
-                duration_seconds: drill.duration, settings: result.settings,
+                duration_seconds: drill.duration,
+                settings: StoredSettings(settings: finished.settings, missed: drill.missed),
                 total_correct: drill.score, total_attempted: drill.score),
             onConflict: "id", returning: .minimal, ignoreDuplicates: true
         ).execute()
 
         var ms = 0
-        let rows = zip(result.answerIDs, drill.answers).map { id, answer in
+        let rows = zip(finished.answerIDs, drill.answers).map { id, answer in
             ms += answer.ms
             let p = answer.problem
             return AttemptRow(
                 id: id, session_id: drill.id, user_id: user, operation: p.operation,
                 operand1: p.operand1, operand2: p.operand2, correct_answer: p.answer,
-                user_answer: p.answer, is_correct: true, time_taken_ms: answer.ms,
+                user_answer: answer.missedAs ?? p.answer, is_correct: answer.missedAs == nil,
+                time_taken_ms: answer.ms,
                 created_at: timestamp(drill.at.addingTimeInterval(Double(ms) / 1000)))
         }
         try await client.from("problem_attempts").upsert(
             rows, onConflict: "id", returning: .minimal, ignoreDuplicates: true
         ).execute()
+    }
+
+    // MARK: Preferences
+
+    /// Reads the preferences kept with the account, which the website shares.
+    static func preferences() async throws -> Preferences {
+        Preferences(metadata: try await client.auth.user().userMetadata)
+    }
+
+    /// The copy that came with the session, which works offline.
+    static var storedPreferences: Preferences {
+        Preferences(metadata: client.auth.currentUser?.userMetadata ?? [:])
+    }
+
+    static func save(goal: Int) async throws {
+        try await client.auth.update(user: .init(data: ["daily_goal": .integer(goal)]))
+    }
+
+    static func save(_ drills: [SavedDrill]) async throws {
+        let packed = try AnyJSON(drills.map(PackedDrill.init))
+        try await client.auth.update(user: .init(data: ["saved_drills": packed]))
     }
 
     // MARK: Dates

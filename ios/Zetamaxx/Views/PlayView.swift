@@ -5,75 +5,86 @@ struct PlayView: View {
     @State private var settings = Preset.all[0].settings
     @State private var adjusting = false
     @State private var game: DrillGame?
+    @State private var opened: Drill?
+    @State private var naming = false
+    @State private var name = ""
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                Header(title: "Pick a drill")
-                if !model.unsaved.isEmpty { UnsavedNote() }
-                presets
-                panel
-                if let last = model.drills.last, last.ordered, !last.answers.isEmpty {
-                    lastDrill(last)
+        ScrollViewReader { page in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    Header(title: "Pick a drill")
+                    GoalRow()
+                    if model.unsaved.contains(where: { $0.status == .failed }) { UnsavedNote() }
+                    presets
+                    panel
+                    if let last = model.drills.last, last.ordered, !last.answers.isEmpty {
+                        lastDrill(last)
+                    }
                 }
+                .padding(20)
             }
-            .padding(20)
+            // Saved drills can push Start off the screen
+            .onChange(of: settings) { withAnimation { page.scrollTo("start") } }
         }
         .background(Color.page)
         .refreshable { await model.load() }
         .sheet(isPresented: $adjusting) { AdjustView(settings: $settings) }
+        .sheet(item: $opened) { PastDrillView(drill: $0) }
         .fullScreenCover(item: $game) { DrillView(game: $0) }
     }
 
     private var presets: some View {
         LazyVGrid(columns: [GridItem(spacing: 8), GridItem()], spacing: 8) {
-            ForEach(Preset.all) { preset in
-                let selected = settings.preset == preset.id
-                Button {
-                    settings = preset.settings
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(preset.label).font(.display(.title3))
-                        Text("\(shortDuration(preset.settings.duration))   \(preset.settings.symbols)")
-                            .font(.footnote).foregroundStyle(Color.muted)
-                    }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(selected ? Color.panel : .clear, in: .rect(cornerRadius: 10))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(selected ? Color.brand : .rule, lineWidth: selected ? 2 : 1)
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-            // Fills the last space in the grid
-            Button {
-                adjusting = true
-            } label: {
-                Label("Adjust", systemImage: "slider.horizontal.3")
-                    .fontWeight(.medium)
-                    .foregroundStyle(Color.line)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
+            ForEach(Preset.all) { card($0.label, $0.settings) }
+            ForEach(model.preferences.saved, id: \.setup) { card($0.name, $0.settings) }
         }
+    }
+
+    private func card(_ name: String, _ drill: GameSettings) -> some View {
+        let selected = Drill.setup(settings, settings.duration) == Drill.setup(drill, drill.duration)
+        return Button {
+            settings = drill
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.display(.title3)).lineLimit(1)
+                Text("\(shortDuration(drill.duration))   \(drill.symbols)")
+                    .font(.footnote).foregroundStyle(Color.muted)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? Color.panel : .clear, in: .rect(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(selected ? Color.brand : .rule, lineWidth: selected ? 2 : 1)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var panel: some View {
         let summary = DrillSummary(model.drills(like: settings))
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(Preset.label(for: settings.preset)).font(.display(.title))
-                Text("\(durationText(settings.duration)) of \(settings.symbols)")
-                    .foregroundStyle(Color.muted)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(model.preferences.name(for: settings)).font(.display(.title))
+                    Spacer()
+                    Button("Adjust", systemImage: "slider.horizontal.3") { adjusting = true }
+                        .buttonStyle(LinkButton())
+                }
+                Text(
+                    "\(durationText(settings.duration)) of \(settings.symbols)"
+                        + (settings.isFocused ? ", with more of what you're slow at" : "")
+                )
+                .foregroundStyle(Color.muted)
             }
             // Above the scores, so the tab bar can't cover it on a small phone
-            Button("Start") { game = DrillGame(settings: settings) }
+            Button("Start") { game = DrillGame(settings: settings, drills: model.drills) }
                 .buttonStyle(PrimaryButton())
+                .id("start")
+            if settings.preset == "custom" { keeping }
             if let summary {
                 HStack(spacing: 32) {
                     Figure(
@@ -102,19 +113,59 @@ struct PlayView: View {
         .background(Color.panel, in: .rect(cornerRadius: 12))
     }
 
-    private func lastDrill(_ drill: Drill) -> some View {
-        let streak = currentStreak(model.drills)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text("Your last drill").font(.display(.title3))
-            Text(
-                "\(drill.score) correct, \(drill.at.formatted(.relative(presentation: .named)))."
-                    + (streak > 1 ? " \(streak) days in a row." : "")
-            )
-            .font(.subheadline).foregroundStyle(Color.muted)
-            SplitStrip(answers: drill.answers, duration: drill.duration, slowest: 3)
-                .frame(height: 110)
-                .padding(.top, 6)
+    /// Saves a custom drill with the ready-made ones, or deletes it again.
+    @ViewBuilder
+    private var keeping: some View {
+        let setup = Drill.setup(settings, settings.duration)
+        if let mine = model.preferences.saved.first(where: { $0.setup == setup }) {
+            Button("Delete this saved drill") { Task { await model.remove(mine) } }
+                .buttonStyle(LinkButton())
+        } else if model.preferences.saved.count < Preferences.maxSaved {
+            Button("Save this drill") {
+                name = ""
+                naming = true
+            }
+            .buttonStyle(LinkButton())
+            .alert("Save this drill", isPresented: $naming) {
+                TextField("Name", text: $name)
+                Button("Save") {
+                    let chosen = name.trimmingCharacters(in: .whitespaces).prefix(Preferences.maxName)
+                    guard !chosen.isEmpty else { return }
+                    let drill = SavedDrill(name: String(chosen), settings: settings)
+                    Task { await model.keep(drill) }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+        } else {
+            Text("You have \(Preferences.maxSaved) saved drills, the most there can be.")
+                .font(.subheadline).foregroundStyle(Color.muted)
         }
+        if model.preferencesFailed {
+            Text("That change couldn't be saved. Check your connection and try again.")
+                .font(.subheadline).foregroundStyle(Color.slowText)
+        }
+    }
+
+    private func lastDrill(_ drill: Drill) -> some View {
+        Button {
+            opened = drill
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Your last drill").font(.display(.title3))
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.muted)
+                }
+                Text("\(drill.score) correct, \(drill.at.formatted(.relative(presentation: .named))).")
+                    .font(.subheadline).foregroundStyle(Color.muted)
+                SplitStrip(answers: drill.answers, duration: drill.duration, slowest: 3)
+                    .frame(height: 110)
+                    .padding(.top, 6)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the full result")
     }
 }
 
@@ -153,9 +204,12 @@ private struct UnsavedNote: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let count = model.unsaved.count
+        let count = model.unsaved.count { $0.status == .failed }
         HStack {
-            Text(count == 1 ? "1 result isn't saved yet." : "\(count) results aren't saved yet.")
+            Text(
+                count == 1
+                    ? "1 result isn't saved yet. It's kept on this phone."
+                    : "\(count) results aren't saved yet. They're kept on this phone.")
                 .foregroundStyle(Color.slowText)
             Spacer()
             Button("Try again") { Task { await model.saveUnsaved() } }.buttonStyle(LinkButton())

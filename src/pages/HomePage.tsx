@@ -1,74 +1,62 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import DailyGoal from "../components/common/DailyGoal";
 import Navbar from "../components/common/Navbar";
+import UnsavedNote from "../components/common/UnsavedNote";
 import SplitStrip from "../components/charts/SplitStrip";
 import SettingsForm from "../components/settings/SettingsForm";
-import { useAuth } from "../context/AuthContext";
+import { useDrills } from "../hooks/useDrills";
 import { formatWhen } from "../lib/format";
-import { buildDrills, currentStreak, timeline } from "../lib/insights";
-import { fetchAttempts, fetchSessions } from "../lib/supabase";
+import { timeline } from "../lib/insights";
 import type { Drill } from "../types";
 
 export default function HomePage() {
-  const userId = useAuth().user?.id;
-  const [drills, setDrills] = useState<Drill[] | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    if (!userId) return;
-    let current = true;
-    async function load(id: string) {
-      const sessions = await fetchSessions(id);
-      // Only the latest drill is drawn answer by answer.
-      const latest = sessions.slice(-1).map((s) => s.id);
-      const attempts = await fetchAttempts(id, latest);
-      if (current) setDrills(buildDrills(sessions, attempts));
-    }
-    load(userId).catch((error) => {
-      console.error("Failed to load past drills:", error);
-      if (current) setFailed(true);
-    });
-    return () => {
-      current = false;
-    };
-  }, [userId]);
+  const { drills, status } = useDrills();
+  const [now] = useState(() => new Date());
+  const loaded = status === "scores" || status === "ready";
 
   return (
     <>
       <Navbar />
       <main className="page !gap-[26px]">
-        <h1>Pick a drill</h1>
-        <SettingsForm drills={drills} />
-        {failed && (
+        <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
+          <h1>Pick a drill</h1>
+          {loaded && <DailyGoal drills={drills} now={now} />}
+        </div>
+        <UnsavedNote />
+        <SettingsForm drills={loaded ? drills : null} />
+        {status === "failed" && (
           <p role="alert" className="error-note">
-            Your past scores couldn't be loaded. You can still start a drill.
+            Your past drills couldn't be loaded. You can still start one.
           </p>
         )}
-        {drills && drills.length > 0 && <LastDrill drills={drills} />}
+        {drills.length > 0 && (
+          <LastDrill drill={drills[drills.length - 1]} now={now} />
+        )}
       </main>
     </>
   );
 }
 
-function LastDrill({ drills }: { drills: Drill[] }) {
-  const [now] = useState(() => new Date());
-  const last = drills[drills.length - 1];
+function LastDrill({ drill, now }: { drill: Drill; now: Date }) {
   // Drills saved before answer order was recorded can't be drawn in sequence.
-  if (last.answers.length === 0 || !last.ordered) return null;
-  const streak = currentStreak(drills, now);
+  if (drill.answers.length === 0 || !drill.ordered) return null;
 
   return (
     <section>
       <div className="heading-row">
         <h2>Your last drill, answer by answer</h2>
         <p className="text-muted">
-          {last.score} correct {formatWhen(last.at, now)}. Taller bars took
-          longer.
-          {streak > 1 && ` ${streak} days in a row.`}
+          {drill.score} correct {formatWhen(drill.at, now)}. Taller bars took
+          longer.{" "}
+          <Link to={`/drill/${drill.id}`} className="btn-link btn-link-strong">
+            See the full result
+          </Link>
         </p>
       </div>
       <SplitStrip
-        answers={timeline(last.answers)}
-        duration={last.duration}
+        answers={timeline(drill.answers)}
+        duration={drill.duration}
         height={120}
         slowest={3}
       />

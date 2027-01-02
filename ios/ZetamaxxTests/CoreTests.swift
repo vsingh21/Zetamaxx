@@ -1,4 +1,5 @@
 import Foundation
+import Supabase
 import Testing
 
 @testable import Zetamaxx
@@ -156,5 +157,231 @@ struct InsightsTests {
         #expect(streak(on: 4) == 2)
         #expect(streak(on: 5) == 2)
         #expect(streak(on: 6) == 0)
+    }
+}
+
+private func solved(
+    _ op: MathOperation, _ a: Int, _ b: Int, _ sec: Double = 2, missedAs: Int? = nil
+) -> Answer {
+    let result =
+        switch op {
+        case .addition: a + b
+        case .subtraction: a - b
+        case .multiplication: a * b
+        case .division: a / b
+        }
+    return Answer(
+        problem: Problem(operation: op, operand1: a, operand2: b, answer: result),
+        ms: Int(sec * 1000), missedAs: missedAs)
+}
+
+struct SkillTests {
+    private func label(_ op: MathOperation, _ a: Int, _ b: Int) -> String {
+        solved(op, a, b).problem.skill.label
+    }
+
+    // The same cases as src/lib/skills.test.ts
+    @Test func namesWhatMakesAProblemHard() {
+        #expect(label(.addition, 27, 15) == "Addition with carrying")
+        #expect(label(.addition, 21, 15) == "Addition without carrying")
+        #expect(label(.addition, 95, 5) == "Addition with carrying")
+        #expect(label(.subtraction, 42, 15) == "Subtraction with borrowing")
+        #expect(label(.subtraction, 47, 15) == "Subtraction without borrowing")
+        #expect(label(.addition, 640, 15) == "Large addition without carrying")
+        #expect(label(.multiplication, 7, 8) == "7 times table")
+        #expect(label(.multiplication, 8, 7) == "7 times table")
+        #expect(label(.multiplication, 7, 84) == "Bigger numbers × 7")
+        #expect(label(.multiplication, 14, 18) == "Two numbers over 12 multiplied")
+        #expect(label(.division, 56, 7) == "Division by 7")
+        #expect(label(.division, 588, 7) == "Bigger numbers ÷ 7")
+        #expect(label(.division, 60, 15) == "Division by 13 or more")
+    }
+
+    @Test func slownessComparesWithProblemsOfTheSameKind() {
+        let model = SlownessModel([
+            drill(40, answers: Array(repeating: solved(.multiplication, 3, 4, 1), count: 20)
+                + Array(repeating: solved(.multiplication, 7, 8, 3), count: 20))
+        ])
+        func slowness(_ a: Int, _ b: Int) -> Double {
+            model.slowness(of: solved(.multiplication, a, b).problem)
+        }
+        #expect(slowness(7, 8) > 1.3 && slowness(7, 8) == slowness(8, 7))
+        #expect(slowness(3, 4) < 0.7)
+        #expect(slowness(7, 9) > 1.2)  // never seen, but the same table
+        #expect(model.slowness(of: solved(.addition, 1, 2).problem) == 1)
+    }
+
+    @Test func focusedDrillsDealMoreOfWhatIsSlow() {
+        let tables = Preset.all[3].settings
+        var focused = tables
+        focused.focus = true
+        let history = (2...12).flatMap { a in
+            Array(repeating: solved(.multiplication, a, 12, a == 7 ? 6 : 2), count: 10)
+        }
+        func sevens(_ settings: GameSettings) -> Double {
+            let next = problemSource(for: settings, drills: [drill(110, answers: history)])
+            let dealt = (0..<4000).compactMap { _ in next() }.filter { $0.operation == .multiplication }
+            #expect(1700...2300 ~= dealt.count)
+            return Double(dealt.count { min($0.operand1, $0.operand2) == 7 }) / Double(dealt.count)
+        }
+        #expect(sevens(focused) > sevens(tables) * 2)
+    }
+
+    @Test func listsWeakSpots() throws {
+        let answers =
+            Array(repeating: solved(.multiplication, 7, 8, 4), count: 9)
+            + [solved(.multiplication, 7, 9, 5, missedAs: 64)]
+            + Array(repeating: solved(.multiplication, 3, 4, 2), count: 30)
+            + Array(repeating: solved(.multiplication, 6, 6, 9), count: 4)
+        var played = drill(44, answers: answers)
+        played.missed = 1
+        let spots = weakSpots([played])
+        #expect(spots.map(\.label) == ["7 times table"])
+        let spot = try #require(spots.first)
+        #expect(spot.example == "7 × 9" && spot.avgSec == 4.1 && spot.missedPct == 10)
+        #expect(weakSpots([]).isEmpty)
+    }
+}
+
+struct ActivityTests {
+    private func utc() throws -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        return calendar
+    }
+
+    @Test func countsDaysAndStreaks() throws {
+        let calendar = try utc()
+        let drills = [1, 3, 4, 4, 5, 9].map { drill(1, day: $0) }
+        let now = Date(timeIntervalSince1970: 4 * 86400 + 80000)
+        #expect(longestStreak(drills, calendar: calendar) == 3)
+        #expect(longestStreak([], calendar: calendar) == 0)
+        #expect(secondsToday(drills, now: now, calendar: calendar) == 60)
+    }
+
+    @Test func calendarEndsWithThisWeek() throws {
+        let calendar = try utc()
+        let now = Date(timeIntervalSince1970: 6 * 86400 + 50000)  // Wednesday, January 7, 1970
+        let weeks = practiceCalendar(
+            [drill(1, day: 6), drill(1, day: 6)], weeks: 2, now: now, calendar: calendar)
+        #expect(weeks.map(\.count) == [7, 7])
+        #expect(weeks[1][3].drills == 2 && weeks[1][3].seconds == 60 && !weeks[1][3].isFuture)
+        #expect(weeks[1][4...].map(\.isFuture) == [true, true, true])
+    }
+
+    @Test func levelsFollowTheGoal() {
+        #expect([0, 60, 300, 600, 1200].map { activityLevel(seconds: $0, goal: 10) } == [0, 1, 2, 3, 4])
+        #expect(activityLevel(seconds: 300, goal: 0) == 3)
+    }
+
+    @Test func remindersSkipADayThatIsDone() throws {
+        let calendar = try utc()
+        let noon = Date(timeIntervalSince1970: 43200)
+        func times(_ minutes: Int, done: Bool) -> [Date] {
+            Reminder.times(minutes: minutes, doneToday: done, now: noon, calendar: calendar)
+        }
+        #expect(times(18 * 60, done: false).first == Date(timeIntervalSince1970: 64800))
+        #expect(times(18 * 60, done: false).count == 7)
+        #expect(times(18 * 60, done: true).first == Date(timeIntervalSince1970: 64800 + 86400))
+        #expect(times(9 * 60, done: false).count == 6)  // this morning has passed
+    }
+}
+
+struct PreferencesTests {
+    // As the website stores it
+    private let stored = """
+        {"daily_goal":10,"saved_drills":[
+        {"name":"Long division","seconds":90,"focus":true,"ops":{"division":[3,9,20,300]}},
+        {"name":"No problems","seconds":60,"ops":{}}, null, {"name":5}]}
+        """
+
+    @Test func readsAndWritesTheWebsitesFormat() throws {
+        let metadata = try JSONDecoder().decode([String: AnyJSON].self, from: Data(stored.utf8))
+        let read = Preferences(metadata: metadata)
+        #expect(read.goal == 10 && read.saved.map(\.name) == ["Long division"])
+        let saved = try #require(read.saved.first)
+        #expect(saved.settings.enabled == [.division] && saved.settings.isFocused)
+        #expect(saved.setup == "90|division:3-9,20-300|focus")
+        #expect(saved.settings.preset == "custom")
+
+        let packed = try JSONSerialization.jsonObject(with: JSONEncoder().encode(PackedDrill(saved)))
+        let expected: [String: Any] = [
+            "name": "Long division", "seconds": 90, "focus": true, "ops": ["division": [3, 9, 20, 300]],
+        ]
+        #expect(NSDictionary(dictionary: expected).isEqual(packed))
+        #expect(Preferences(metadata: [:]) == Preferences())
+    }
+
+    @Test func keepsOneNamePerSetup() {
+        var preferences = Preferences()
+        let settings = Preset.all[0].settings
+        preferences.keep(SavedDrill(name: "First", settings: settings))
+        preferences.keep(SavedDrill(name: "Second", settings: settings))
+        #expect(preferences.saved.map(\.name) == ["Second"])
+        #expect(preferences.name(for: settings) == "Second")
+        #expect(preferences.name(for: Preset.all[4].settings) == "Blitz")
+        preferences.remove(SavedDrill(name: "Other name", settings: settings))
+        #expect(preferences.saved.isEmpty)
+    }
+}
+
+struct MistakeTests {
+    @MainActor @Test func recordsOnlyTheFirstWrongTry() throws {
+        let game = try #require(DrillGame(settings: Preset.all[0].settings))
+        func type(_ number: Int) { String(number).compactMap(\.wholeNumberValue).forEach(game.type) }
+        let answer = game.problem.answer
+        // Same length as the answer, but different in the last digit
+        func wrong(_ by: Int) -> Int { answer - answer % 10 + (answer % 10 + by) % 10 }
+        type(wrong(1))
+        #expect(game.isWrong && game.answers.isEmpty)
+        game.clear()
+        #expect(!game.isWrong)
+        type(wrong(2))
+        game.clear()
+        type(answer)
+        #expect(game.answers.map(\.missedAs) == [wrong(1)])
+        type(game.problem.answer)
+        #expect(game.answers.last?.missedAs == nil && game.result.drill.missed == 1)
+    }
+
+    @Test func storesMissesAmongTheSettings() throws {
+        let stored = Backend.StoredSettings(settings: Preset.focus.settings, missed: 3)
+        let row = """
+            {"id":"11111111-1111-4111-8111-111111111111","started_at":"2026-01-02T03:04:05+00:00",
+            "duration_seconds":120,"total_correct":7,
+            "settings":\(String(decoding: try JSONEncoder().encode(stored), as: UTF8.self))}
+            """
+        let session = try JSONDecoder().decode(Backend.SessionRow.self, from: Data(row.utf8))
+        #expect(session.missed == 3 && session.settings == Preset.focus.settings)
+    }
+
+    @Test func onlyCountsDrillsThatRecordedThem() {
+        var first = drill(30)
+        first.missed = 3
+        var second = drill(10)
+        second.missed = 1
+        #expect(DrillSummary.firstTryPct([drill(40), first, second]) == 90)
+        #expect(DrillSummary.firstTryPct([drill(40)]) == nil)
+    }
+
+    @Test func racesTheBestDrill() {
+        func run(_ score: Int, _ secs: [Double]) -> Drill {
+            drill(score, answers: secs.map { solved(.multiplication, 2, 3, $0) })
+        }
+        #expect(bestPace([run(1, [9]), run(3, [1, 2, 3]), run(2, [4, 4])]) == [1, 3, 6])
+        #expect(bestPace([]) == nil)
+    }
+
+    @Test func unsavedDrillsSurviveClosingTheApp() {
+        let user = UUID()
+        let played = drill(1, answers: [solved(.addition, 2, 3, missedAs: 6)])
+        let finished = FinishedDrill(
+            settings: Preset.all[4].settings, drill: played, answerIDs: [UUID()])
+        UnsavedDrills.store([finished], for: user)
+        let loaded = UnsavedDrills.load(for: user)
+        #expect(loaded.map(\.drill.id) == [played.id] && loaded.first?.answerIDs == finished.answerIDs)
+        #expect(loaded.first?.drill.answers == played.answers && loaded.first?.drill.at == played.at)
+        UnsavedDrills.store([], for: user)
+        #expect(UnsavedDrills.load(for: user).isEmpty)
     }
 }

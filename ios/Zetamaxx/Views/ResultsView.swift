@@ -1,49 +1,14 @@
 import SwiftUI
 
+/// A drill that has just been played.
 struct ResultsView: View {
     let result: DrillResult
     let onAgain: () -> Void
-    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let drill = result.drill
-        let previous = model.drills(like: result.settings).filter { $0.at < drill.at }
-        let marked = drill.answers.count > 6 ? 3 : 1
-        let comparison = Comparison(score: drill.score, duration: drill.duration, previous: previous)
-
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("\(drill.score)")
-                        .font(.display(120)).monospacedDigit()
-                        .accessibilityLabel("\(drill.score) correct")
-                    Text(comparison.headline).font(.display(.title2))
-                    if !comparison.detail.isEmpty {
-                        Text(comparison.detail).foregroundStyle(Color.muted)
-                    }
-                    SaveStatus(result: result)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Where the time went").font(.display(.title3))
-                    Text(marked > 1 ? "Your slowest answers are marked." : "Your slowest answer is marked.")
-                        .font(.subheadline).foregroundStyle(Color.muted)
-                    SplitStrip(
-                        answers: drill.answers, duration: drill.duration,
-                        slowest: marked, labels: true
-                    )
-                    .frame(height: 190)
-                    .padding(.top, 8)
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Seconds per answer").font(.display(.title3))
-                    OperationBars(
-                        answers: drill.answers, usual: previous.suffix(10).flatMap(\.answers))
-                }
-            }
-            .padding(20)
+            DrillReport(drill: result.drill) { SaveStatus(result: result) }.padding(20)
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 4) {
@@ -59,6 +24,124 @@ struct ResultsView: View {
     }
 }
 
+/// A drill from any time before, opened again.
+struct PastDrillView: View {
+    let drill: Drill
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var game: DrillGame?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    DrillReport(drill: drill) {
+                        Text(drill.at.formatted(date: .abbreviated, time: .shortened))
+                            .font(.subheadline).foregroundStyle(Color.muted)
+                    }
+                    if let settings = drill.settings {
+                        Button("Play this drill") {
+                            game = DrillGame(settings: settings, drills: model.drills)
+                        }
+                        .buttonStyle(PrimaryButton())
+                    }
+                }
+                .padding(20)
+            }
+            .background(Color.page)
+            .navigationTitle(model.preferences.name(for: drill.settings))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .foregroundStyle(Color.ink)
+        .fullScreenCover(item: $game) { DrillView(game: $0) }
+    }
+}
+
+/// How a drill went, and how it sits against the ones like it before.
+private struct DrillReport<Note: View>: View {
+    let drill: Drill
+    @ViewBuilder let note: Note
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let previous = model.drills.filter { $0.setup == drill.setup && $0.at < drill.at }
+        let marked = drill.answers.count > 6 ? 3 : 1
+        let comparison = Comparison(score: drill.score, duration: drill.duration, previous: previous)
+        let missed = drill.answers.filter { $0.missedAs != nil }
+
+        VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(drill.score)")
+                    .font(.display(120)).monospacedDigit()
+                    .accessibilityLabel("\(drill.score) correct")
+                Text(comparison.headline).font(.display(.title2))
+                if !comparison.detail.isEmpty {
+                    Text(comparison.detail).foregroundStyle(Color.muted)
+                }
+                note
+            }
+
+            HStack(alignment: .top) {
+                Figure(value: drill.perMinute.text1, label: "per minute", size: 26)
+                if !drill.answers.isEmpty {
+                    Spacer()
+                    Figure(
+                        value: "\(drill.answers.map(\.sec).mean.text1) s", label: "per answer", size: 26)
+                }
+                if let pct = DrillSummary.firstTryPct([drill]) {
+                    Spacer()
+                    Figure(value: "\(pct)%", label: "right first time", size: 26)
+                }
+            }
+
+            if !drill.answers.isEmpty {
+                if drill.ordered {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Where the time went").font(.display(.title3))
+                        Text(
+                            marked > 1
+                                ? "Your slowest answers are marked." : "Your slowest answer is marked."
+                        )
+                        .font(.subheadline).foregroundStyle(Color.muted)
+                        SplitStrip(
+                            answers: drill.answers, duration: drill.duration,
+                            slowest: marked, labels: true
+                        )
+                        .frame(height: 190)
+                        .padding(.top, 8)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Seconds per answer").font(.display(.title3))
+                    OperationBars(
+                        answers: drill.answers, usual: previous.suffix(10).flatMap(\.answers))
+                }
+            }
+
+            if !missed.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Not right first time").font(.display(.title3))
+                    ForEach(missed.indices, id: \.self) { index in
+                        HStack {
+                            Text("\(missed[index].problem.text) = \(missed[index].problem.answer)")
+                                .fontWeight(.semibold)
+                            Spacer()
+                            Text("You typed \(missed[index].missedAs ?? 0)")
+                                .foregroundStyle(Color.muted)
+                        }
+                        .monospacedDigit()
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 private struct SaveStatus: View {
     let result: DrillResult
     @Environment(AppModel.self) private var model
@@ -69,7 +152,7 @@ private struct SaveStatus: View {
             case .saving: Text("Saving…")
             case .saved: Label("Result saved", systemImage: "checkmark")
             case .failed:
-                Text("This result wasn't saved.").foregroundStyle(Color.slowText)
+                Text("Not saved yet, but kept on this phone.").foregroundStyle(Color.slowText)
                 Button("Try again") { Task { await model.save(result) } }.buttonStyle(LinkButton())
             }
         }

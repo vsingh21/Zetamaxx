@@ -9,7 +9,6 @@ import type {
   GameSettings,
   Operation,
   OperationComparison,
-  ProblemAttempt,
   ProblemStat,
   TimedAnswer,
   TimesTableCell,
@@ -58,11 +57,12 @@ export function buildDrills(
   return sessions
     .map((s) => {
       const rows = bySession.get(s.id) ?? [];
+      const { missed, ...settings } = s.settings ?? {};
       return {
         id: s.id,
         at: new Date(s.started_at),
-        preset: s.settings?.preset ?? "custom",
-        settings: s.settings,
+        preset: settings.preset ?? "custom",
+        settings,
         duration: s.duration_seconds,
         score: s.total_correct,
         ordered:
@@ -74,23 +74,16 @@ export function buildDrills(
           operand2: a.operand2,
           answer: a.correct_answer,
           sec: a.time_taken_ms / 1000,
+          ...(!a.is_correct &&
+            a.user_answer !== null && { missedAs: a.user_answer }),
         })),
+        ...(missed !== undefined && { missed }),
       };
     })
     .sort((a, b) => a.at.getTime() - b.at.getTime());
 }
 
-/** Answers from a drill that has just been played. */
-export const toAnswers = (attempts: ProblemAttempt[]): Answer[] =>
-  attempts.map((a) => ({
-    operation: a.operation,
-    operand1: a.operand1,
-    operand2: a.operand2,
-    answer: a.correctAnswer,
-    sec: a.timeTakenMs / 1000,
-  }));
-
-/** Equal for drills with the same length, operations and number ranges. */
+/** Equal for drills with the same length, operations, number ranges and mix. */
 export function setupKey(
   settings: GameSettings | undefined,
   duration: number,
@@ -99,7 +92,30 @@ export function setupKey(
     const c = settings?.operations?.[op];
     return c?.enabled ? [`${op}:${c.min1}-${c.max1},${c.min2}-${c.max2}`] : [];
   });
-  return `${duration}|${ops.join("|")}`;
+  return [duration, ...ops, ...(settings?.focus ? ["focus"] : [])].join("|");
+}
+
+/** Drills played with exactly these settings. */
+export function drillsLike(drills: Drill[], settings: GameSettings): Drill[] {
+  const key = setupKey(settings, settings.duration);
+  return drills.filter((d) => setupKey(d.settings, d.duration) === key);
+}
+
+/** When each answer came in the best of these drills, to race against. */
+export function bestPace(drills: Drill[]): number[] | null {
+  const best = drills
+    .filter((d) => d.ordered && d.answers.length > 0)
+    .reduce<Drill | null>((a, b) => (a && a.score > b.score ? a : b), null);
+  return best && timeline(best.answers).map((a) => a.start + a.sec);
+}
+
+/** Share of answers right first time, from drills that recorded mistakes. */
+export function firstTryPct(drills: Drill[]): number | null {
+  const tracked = drills.filter((d) => d.missed !== undefined && d.score > 0);
+  if (tracked.length === 0) return null;
+  const solved = tracked.reduce((n, d) => n + d.score, 0);
+  const missed = tracked.reduce((n, d) => n + (d.missed ?? 0), 0);
+  return Math.round(((solved - missed) / solved) * 100);
 }
 
 // ── One drill ────────────────────────────────────────────────────────────────
@@ -223,6 +239,9 @@ export function summarize(
       drills.length >= 3
         ? round1(stdDev(drills.slice(-10).map(perMinute)))
         : null,
+    firstTryPct: firstTryPct(
+      drills.filter((d) => d.missed !== undefined).slice(-10),
+    ),
     operations: OPERATIONS.flatMap((operation) => {
       const secs = secondsFor(answers, operation);
       if (secs.length === 0) return [];

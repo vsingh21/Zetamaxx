@@ -25,7 +25,7 @@ struct DrillView: View {
     }
 
     private func restart() {
-        guard let next = DrillGame(settings: game.settings) else { return }
+        guard let next = DrillGame(settings: game.settings, drills: model.drills) else { return }
         result = nil
         game = next
     }
@@ -38,7 +38,7 @@ struct DrillView: View {
         let finished = game.result
         result = finished
         // Not tied to this screen, so leaving it doesn't stop the save
-        Task { await model.save(finished) }
+        Task { await model.finish(finished) }
     }
 }
 
@@ -47,6 +47,7 @@ private struct GameView: View {
     let onRestart: () -> Void
     @Environment(\.dismiss) private var dismiss
     @AppStorage("showGraph") private var showGraph = true
+    @AppStorage("showPace") private var showPace = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -59,9 +60,14 @@ private struct GameView: View {
                             Double(left) <= Double(game.settings.duration) * 0.15
                                 ? Color.slowText : .ink)
                     Spacer()
-                    Figure(
-                        value: String(game.answers.count), label: "correct", size: 48,
-                        alignment: .trailing)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Figure(
+                            value: String(game.answers.count), label: "correct", size: 48,
+                            alignment: .trailing)
+                        if showPace, let ahead = game.ahead {
+                            Text(paceText(ahead)).font(.footnote).monospacedDigit()
+                        }
+                    }
                 }
             }
 
@@ -75,9 +81,12 @@ private struct GameView: View {
                 .font(.display(48))
                 .monospacedDigit()
                 .lineLimit(1)
+                .foregroundStyle(game.isWrong ? Color.slowText : .ink)
                 .frame(width: 200)
                 .padding(.bottom, 2)
-                .overlay(alignment: .bottom) { Color.brand.frame(height: 3) }
+                .overlay(alignment: .bottom) {
+                    (game.isWrong ? Color.slow : .brand).frame(height: 3)
+                }
                 .accessibilityLabel(game.input.isEmpty ? "No answer yet" : game.input)
             Spacer(minLength: 8)
 
@@ -108,6 +117,12 @@ private struct GameView: View {
         .frame(maxWidth: 520)
         .frame(maxWidth: .infinity)
         .sensoryFeedback(.impact(weight: .light), trigger: game.answers.count)
+        .sensoryFeedback(trigger: game.isWrong) { _, wrong in wrong ? .error : nil }
+    }
+
+    private func paceText(_ ahead: Int) -> String {
+        ahead == 0
+            ? "level with your best" : "\(abs(ahead)) \(ahead > 0 ? "ahead of" : "behind") your best"
     }
 
     private func control(
