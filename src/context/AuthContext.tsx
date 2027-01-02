@@ -1,10 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { User } from "@supabase/supabase-js";
 import {
   supabase,
@@ -12,27 +6,10 @@ import {
   signOut as sbSignOut,
   signUp as sbSignUp,
 } from "../lib/supabase";
+import { AuthContext } from "../hooks/useAuth";
 import { useDrills } from "../hooks/useDrills";
 import { usePreferences } from "../hooks/usePreferences";
 import type { Profile } from "../types";
-
-interface AuthContextValue {
-  user: User | null;
-  profile: Profile | null;
-  loading: boolean;
-  signIn: (
-    identifier: string,
-    password: string,
-  ) => Promise<{ error: Error | null }>;
-  signUp: (
-    email: string,
-    password: string,
-    username: string,
-  ) => Promise<{ error: Error | null }>;
-  signOut: () => Promise<void>;
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -117,10 +94,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   );
-}
-
-export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used within AuthProvider");
-  return ctx;
 }
